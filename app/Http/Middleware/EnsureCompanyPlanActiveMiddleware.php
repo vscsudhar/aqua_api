@@ -16,8 +16,22 @@ class EnsureCompanyPlanActiveMiddleware
     {
         $user = $request->user();
 
+        if (! $user) {
+            return $next($request);
+        }
+
+        // Enforce Aqua token ability on persisted PersonalAccessTokens while preserving legacy ['*'] tokens and Sanctum::actingAs() test mocks
+        $accessToken = $user->currentAccessToken();
+        if ($accessToken instanceof \Laravel\Sanctum\PersonalAccessToken && $accessToken->exists && ! $user->tokenCan('app:aqua')) {
+            return response()->json([
+                'status' => 'error',
+                'error_code' => 'APP_ACCESS_DENIED',
+                'message' => 'This token is not authorized for Marina Aqua App access.',
+            ], 403);
+        }
+
         // Super admins are never blocked by company subscription limits
-        if (! $user || $user->isSuperAdmin()) {
+        if ($user->isSuperAdmin()) {
             return $next($request);
         }
 
@@ -29,6 +43,14 @@ class EnsureCompanyPlanActiveMiddleware
         $company = $user->company;
         if (! $company) {
             return $next($request);
+        }
+
+        if (! $company->allowsAquaApp()) {
+            return response()->json([
+                'status' => 'error',
+                'error_code' => 'APP_ACCESS_DENIED',
+                'message' => 'Your company is configured for DockRent App access only.',
+            ], 403);
         }
 
         $isExpired = false;

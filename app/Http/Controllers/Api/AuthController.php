@@ -6,8 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Http\Resources\UserResource;
-use App\Models\Company;
-use App\Models\User;
+use App\Services\CentralAuthService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,66 +16,179 @@ class AuthController extends Controller
 {
     use ApiResponseTrait;
 
+    public function __construct(
+        private readonly CentralAuthService $centralAuthService,
+    ) {}
+
     /**
-     * Authenticate user and issue Sanctum token.
+     * Authenticate user and issue Sanctum token (or app-selection challenge for Both Apps).
      */
     public function login(LoginRequest $request): JsonResponse
     {
         $request->ensureIsNotRateLimited();
 
-        $login = trim($request->input('login'));
-        $password = $request->input('password');
+        $result = $this->centralAuthService->verifyCredentials(
+            (string) $request->input('login'),
+            (string) $request->input('password'),
+        );
 
-        // Allow authentication via email or username across all users
-        $user = User::withoutGlobalScopes()
-            ->where('email', $login)
-            ->orWhere('username', $login)
-            ->first();
-
-        if (! $user || ! Hash::check($password, $user->password)) {
-            $request->hitRateLimiter();
+        if (! $result['ok']) {
+            if (($result['status'] ?? 401) === 401) {
+                $request->hitRateLimiter();
+            }
 
             return $this->errorResponse(
-                'Invalid email/username or password.',
-                401,
-                ['credentials' => ['The provided credentials do not match our records.']]
+                $result['message'] ?? 'Authentication failed.',
+                $result['status'] ?? 401,
+                $result['errors'] ?? [],
             );
         }
 
-        // Scenario 11 & Requirement: Inactive user cannot log in
-        if (! $user->is_active) {
+        $user = $result['user'];
+        $company = $result['company'];
+        $allowedApps = $result['allowed_apps'];
+
+        if (! in_array('aqua', $allowedApps, true)) {
             return $this->errorResponse(
-                'Your account has been deactivated. Please contact administration.',
+                'Your company is configured for DockRent App access only. Please log in via the DockRent application.',
                 403
             );
         }
 
-        // Scenario 11: Inactive company cannot log in, and dealer clients cannot log in directly
-        if ($user->company_id) {
-            $company = Company::find($user->company_id);
-            if ($company && $company->isDealerCompany()) {
-                return $this->errorResponse(
-                    'Dealer client companies are not permitted to log in directly.',
-                    403
-                );
-            }
-            if ($company && $company->status !== 'active') {
-                return $this->errorResponse(
-                    'Your company account is currently inactive. Please contact administration.',
-                    403
-                );
-            }
+        $request->clearRateLimiter();
+        $deviceName = $request->input('device_name') ?: 'MarinaAquaApp';
+
+        if ($allowedApps === ['aqua', 'dockrent']) {
+            $selectionToken = $this->centralAuthService->createSelectionToken($user, $company, $deviceName);
+
+            return $this->successResponse([
+                'mode' => 'select_app',
+                'available_apps' => $allowedApps,
+                'selection_token' => $selectionToken,
+                'user' => new UserResource($user),
+            ], 'Please select an application to continue.');
         }
 
-        $request->clearRateLimiter();
-
-        $deviceName = $request->input('device_name') ?: 'MarinaAquaApp';
-        $token = $user->createToken($deviceName)->plainTextToken;
+        $token = $user->createToken($deviceName, ['app:aqua'])->plainTextToken;
 
         return $this->successResponse([
             'token' => $token,
             'user' => new UserResource($user),
         ], 'Logged in successfully.');
+    }
+
+    /**
+     * Central unified login supporting aqua, dockrent, or unified contexts.
+     */
+    public function unifiedLogin(LoginRequest $request): JsonResponse
+    {
+        $request->ensureIsNotRateLimited();
+
+        $appContext = strtolower(trim((string) $request->input('app_context', 'unified')));
+        if (! in_array($appContext, ['aqua', 'dockrent', 'unified'], true)) {
+            return $this->errorResponse('Invalid app_context.', 422);
+        }
+
+        $result = $this->centralAuthService->verifyCredentials(
+            (string) $request->input('login'),
+            (string) $request->input('password'),
+        );
+
+        if (! $result['ok']) {
+            if (($result['status'] ?? 401) === 401) {
+                $request->hitRateLimiter();
+            }
+
+            return $this->errorResponse(
+                $result['message'] ?? 'Authentication failed.',
+                $result['status'] ?? 401,
+                $result['errors'] ?? [],
+            );
+        }
+
+        $user = $result['user'];
+        $company = $result['company'];
+        $allowedApps = $result['allowed_apps'];
+
+        if ($appContext !== 'unified' && ! in_array($appContext, $allowedApps, true)) {
+            return $this->errorResponse(
+                $appContext === 'dockrent'
+                    ? 'Your company is configured for Marina Aqua App access only.'
+                    : 'Your company is configured for DockRent App access only.',
+                403,
+            );
+        }
+
+        $request->clearRateLimiter();
+        $deviceName = $request->input('device_name') ?: 'MarinaAquaApp';
+
+        if ($allowedApps === ['aqua', 'dockrent']) {
+            $selectionToken = $this->centralAuthService->createSelectionToken($user, $company, $deviceName);
+
+            return $this->successResponse([
+                'mode' => 'select_app',
+                'available_apps' => $allowedApps,
+                'selection_token' => $selectionToken,
+                'user' => new UserResource($user),
+            ], 'Please select an application to continue.');
+        }
+
+        if ($allowedApps === ['dockrent']) {
+            $exchangeCode = $this->centralAuthService->createExchangeCode($user, $company, 'dockrent', $deviceName);
+
+            return $this->successResponse([
+                'mode' => 'single',
+                'selected_app' => 'dockrent',
+                'exchange_code' => $exchangeCode,
+                'user' => new UserResource($user),
+            ], 'Authenticated for DockRent App.');
+        }
+
+        $token = $user->createToken($deviceName, ['app:aqua'])->plainTextToken;
+
+        return $this->successResponse([
+            'mode' => 'single',
+            'selected_app' => 'aqua',
+            'token' => $token,
+            'user' => new UserResource($user),
+        ], 'Logged in successfully.');
+    }
+
+    /**
+     * Complete Both-Apps selection using a short-lived, single-use selection token.
+     */
+    public function selectApp(Request $request): JsonResponse
+    {
+        $request->validate([
+            'selection_token' => ['required', 'string', 'max:128'],
+            'selected_app' => ['required', 'string', 'in:aqua,dockrent'],
+        ]);
+
+        $result = $this->centralAuthService->consumeSelectionAndIssue(
+            (string) $request->input('selection_token'),
+            (string) $request->input('selected_app'),
+        );
+
+        if (! $result['ok']) {
+            return $this->errorResponse(
+                $result['message'] ?? 'App selection failed.',
+                $result['status'] ?? 401,
+            );
+        }
+
+        if ($result['selected_app'] === 'aqua') {
+            return $this->successResponse([
+                'selected_app' => 'aqua',
+                'token' => $result['token'],
+                'user' => new UserResource($result['user']),
+            ], 'Logged in to Marina Aqua successfully.');
+        }
+
+        return $this->successResponse([
+            'selected_app' => 'dockrent',
+            'exchange_code' => $result['exchange_code'],
+            'user' => new UserResource($result['user']),
+        ], 'DockRent App selected.');
     }
 
     /**

@@ -12,6 +12,43 @@ use Carbon\Carbon;
 class DashboardService
 {
     /**
+     * Single source of truth for company-wide dealer outstanding balance.
+     * Formula: Opening Balance + Delivered Supplies - Completed Payments
+     * Soft-deleted records are automatically excluded by Eloquent SoftDeletes.
+     */
+    public function calculateCompanyOutstandingSummary(bool $activeOnly = true): array
+    {
+        $dealerQuery = Dealer::query();
+        if ($activeOnly) {
+            $dealerQuery->where('is_active', true);
+        }
+
+        $totalOpeningBalance = (float) (clone $dealerQuery)->sum('opening_balance');
+
+        $suppliesQuery = Supply::where('status', 'delivered');
+        $paymentsQuery = Payment::where('status', 'completed');
+
+        if ($activeOnly) {
+            $suppliesQuery->whereHas('dealer', fn ($q) => $q->where('is_active', true));
+            $paymentsQuery->whereHas('dealer', fn ($q) => $q->where('is_active', true));
+        } else {
+            $suppliesQuery->whereHas('dealer');
+            $paymentsQuery->whereHas('dealer');
+        }
+
+        $totalDeliveredSupplies = (float) $suppliesQuery->sum('total_amount');
+        $totalCompletedPayments = (float) $paymentsQuery->sum('amount');
+
+        return [
+            'total_active_dealers' => (int) Dealer::where('is_active', true)->count(),
+            'opening_balance' => round($totalOpeningBalance, 2),
+            'delivered_supplies' => round($totalDeliveredSupplies, 2),
+            'completed_payments' => round($totalCompletedPayments, 2),
+            'total_outstanding_balance' => round($totalOpeningBalance + $totalDeliveredSupplies - $totalCompletedPayments, 2),
+        ];
+    }
+
+    /**
      * Get real-time dashboard summary metrics without maintaining duplicate tables.
      */
     public function getSummary(?string $targetDate = null, ?string $startDate = null, ?string $endDate = null): array
@@ -48,16 +85,9 @@ class DashboardService
         $todayCollectedAmount = (float) $paymentsQuery->sum('amount');
 
         // 4. Total outstanding dealer balance across all active dealers
-        // Exactly matches ledger formula: Opening Balance + Delivered Supplies - Completed Payments
-        $totalOpeningBalance = (float) Dealer::where('is_active', true)->sum('opening_balance');
-        $totalDeliveredSupplies = (float) Supply::where('status', 'delivered')
-            ->whereHas('dealer', fn ($q) => $q->where('is_active', true))
-            ->sum('total_amount');
-        $totalCompletedPayments = (float) Payment::where('status', 'completed')
-            ->whereHas('dealer', fn ($q) => $q->where('is_active', true))
-            ->sum('amount');
-
-        $totalOutstandingBalance = round($totalOpeningBalance + $totalDeliveredSupplies - $totalCompletedPayments, 2);
+        // Single shared calculation used by both Dashboard and Dealers & Rates
+        $outstandingSummary = $this->calculateCompanyOutstandingSummary(activeOnly: true);
+        $totalOutstandingBalance = $outstandingSummary['total_outstanding_balance'];
 
         // 5. Low-stock products
         $lowStockProducts = Product::where('is_active', true)

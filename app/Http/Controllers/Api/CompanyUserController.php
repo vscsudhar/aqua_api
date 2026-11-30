@@ -5,16 +5,22 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use App\Services\CentralAuth\DockRentSyncService;
 use App\Services\EmailValidationService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class CompanyUserController extends Controller
 {
     use ApiResponseTrait;
+
+    public function __construct(
+        private readonly DockRentSyncService $dockRentSyncService,
+    ) {}
 
     /**
      * Get authenticated company's ID.
@@ -111,16 +117,28 @@ class CompanyUserController extends Controller
         EmailValidationService::validateUniqueEmail($request->input('email'), $companyId);
 
         // 4. Create user - company_id is ALWAYS enforced from authenticated session
-        $user = User::create([
-            'company_id' => $companyId,
-            'name' => trim($request->input('name')),
-            'email' => strtolower(trim($request->input('email'))),
-            'username' => strtolower(trim($request->input('email'))),
-            'phone' => $request->input('phone'),
-            'password' => Hash::make($request->input('password')),
-            'role' => $request->input('role'),
-            'is_active' => $request->boolean('is_active', true),
-        ]);
+        $allowsDockRent = $company?->allowsDockRentApp() ?? false;
+        $tx = DB::transaction(function () use ($companyId, $request, $allowsDockRent): array {
+            $user = User::create([
+                'company_id' => $companyId,
+                'name' => trim($request->input('name')),
+                'email' => strtolower(trim($request->input('email'))),
+                'username' => strtolower(trim($request->input('email'))),
+                'phone' => $request->input('phone'),
+                'password' => Hash::make($request->input('password')),
+                'role' => $request->input('role'),
+                'is_active' => $request->boolean('is_active', true),
+            ]);
+
+            $event = $allowsDockRent ? $this->dockRentSyncService->recordUserSync($user) : null;
+
+            return ['user' => $user, 'event' => $event];
+        });
+
+        $user = $tx['user'];
+        if ($tx['event'] !== null) {
+            $this->dockRentSyncService->dispatchAfterCommit($tx['event']);
+        }
 
         return $this->successResponse(
             new UserResource($user),
@@ -179,7 +197,39 @@ class CompanyUserController extends Controller
             $data['password'] = Hash::make($request->input('password'));
         }
 
-        $user->update($data);
+        $previousActive = (bool) $user->is_active;
+        $allowsDockRent = $user->company?->allowsDockRentApp() ?? false;
+
+        $tx = DB::transaction(function () use ($user, $data, $previousActive, $allowsDockRent): array {
+            $user->update($data);
+
+            $blockingEvent = null;
+            $asyncEvent = null;
+
+            if ($allowsDockRent) {
+                if ($previousActive && ! $user->is_active) {
+                    $blockingEvent = $this->dockRentSyncService->recordRevocation(
+                        reason: 'user_deactivated',
+                        externalUserId: $user->id,
+                    );
+                } else {
+                    $asyncEvent = $this->dockRentSyncService->recordUserSync($user);
+                }
+            }
+
+            return ['blocking' => $blockingEvent, 'async' => $asyncEvent];
+        });
+
+        if ($tx['blocking'] !== null && $this->dockRentSyncService->isConfigured()) {
+            $delivery = $this->dockRentSyncService->deliverBlocking($tx['blocking']);
+            if (! $delivery['ok']) {
+                return $this->errorResponse($delivery['message'], $delivery['status']);
+            }
+        }
+
+        if ($tx['async'] !== null) {
+            $this->dockRentSyncService->dispatchAfterCommit($tx['async']);
+        }
 
         return $this->successResponse(new UserResource($user), 'User updated successfully.');
     }
@@ -198,8 +248,38 @@ class CompanyUserController extends Controller
             return $this->errorResponse('You cannot deactivate your own account.', 422);
         }
 
-        $user->is_active = ! $user->is_active;
-        $user->save();
+        $allowsDockRent = $user->company?->allowsDockRentApp() ?? false;
+        $tx = DB::transaction(function () use ($user, $allowsDockRent): array {
+            $user->is_active = ! $user->is_active;
+            $user->save();
+
+            $blockingEvent = null;
+            $asyncEvent = null;
+
+            if ($allowsDockRent) {
+                if (! $user->is_active) {
+                    $blockingEvent = $this->dockRentSyncService->recordRevocation(
+                        reason: 'user_deactivated',
+                        externalUserId: $user->id,
+                    );
+                } else {
+                    $asyncEvent = $this->dockRentSyncService->recordUserSync($user);
+                }
+            }
+
+            return ['blocking' => $blockingEvent, 'async' => $asyncEvent];
+        });
+
+        if ($tx['blocking'] !== null && $this->dockRentSyncService->isConfigured()) {
+            $delivery = $this->dockRentSyncService->deliverBlocking($tx['blocking']);
+            if (! $delivery['ok']) {
+                return $this->errorResponse($delivery['message'], $delivery['status']);
+            }
+        }
+
+        if ($tx['async'] !== null) {
+            $this->dockRentSyncService->dispatchAfterCommit($tx['async']);
+        }
 
         $statusStr = $user->is_active ? 'activated' : 'deactivated';
 
@@ -220,7 +300,27 @@ class CompanyUserController extends Controller
             return $this->errorResponse('You cannot delete your own account.', 422);
         }
 
-        $user->delete();
+        $allowsDockRent = $user->company?->allowsDockRentApp() ?? false;
+        $blockingEvent = DB::transaction(function () use ($user, $allowsDockRent) {
+            $event = $allowsDockRent
+                ? $this->dockRentSyncService->recordRevocation(
+                    reason: 'membership_removed',
+                    externalCompanyId: $user->company_id,
+                    externalUserId: $user->id,
+                )
+                : null;
+
+            $user->delete();
+
+            return $event;
+        });
+
+        if ($blockingEvent !== null && $this->dockRentSyncService->isConfigured()) {
+            $delivery = $this->dockRentSyncService->deliverBlocking($blockingEvent);
+            if (! $delivery['ok']) {
+                return $this->errorResponse($delivery['message'], $delivery['status']);
+            }
+        }
 
         return $this->successResponse(null, 'User deleted successfully.');
     }

@@ -46,11 +46,13 @@ class DealerController extends Controller
 
         $perPage = (int) $request->query('per_page', 15);
         $dealers = $query->paginate($perPage);
+        $summary = app(\App\Services\DashboardService::class)->calculateCompanyOutstandingSummary(activeOnly: true);
 
         return response()->json([
             'status' => 'success',
             'message' => 'Dealers retrieved successfully.',
             'data' => DealerResource::collection($dealers->items()),
+            'summary' => $summary,
             'meta' => [
                 'current_page' => $dealers->currentPage(),
                 'per_page' => $dealers->perPage(),
