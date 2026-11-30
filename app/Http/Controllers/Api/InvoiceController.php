@@ -105,6 +105,7 @@ class InvoiceController extends Controller
             'place_of_supply' => ['nullable', 'string', 'max:100'],
             'is_interstate' => ['nullable', 'boolean'],
             'invoice_type' => ['nullable', 'string', 'in:with_gst,without_gst'],
+            'copy_type' => ['nullable', 'string', 'in:original,duplicate,triplicate,Original for Buyer,Duplicate for Transporter,Triplicate for Supplier'],
             'invoice_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
             'payment_mode' => ['nullable', 'string', 'max:50'],
@@ -189,6 +190,7 @@ class InvoiceController extends Controller
             'place_of_supply' => ['nullable', 'string', 'max:100'],
             'is_interstate' => ['nullable', 'boolean'],
             'invoice_type' => ['nullable', 'string', 'in:with_gst,without_gst'],
+            'copy_type' => ['nullable', 'string', 'in:original,duplicate,triplicate,Original for Buyer,Duplicate for Transporter,Triplicate for Supplier'],
             'invoice_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
             'payment_mode' => ['nullable', 'string', 'max:50'],
@@ -355,7 +357,7 @@ class InvoiceController extends Controller
     /**
      * Download or stream PDF invoice.
      */
-    public function downloadPdf(int $id): Response
+    public function downloadPdf(Request $request, int $id): Response
     {
         $invoice = Invoice::findOrFail($id);
 
@@ -365,7 +367,8 @@ class InvoiceController extends Controller
             ]);
         }
 
-        $pdf = $this->billingService->renderInvoicePdf($invoice);
+        $copyType = $request->query('copy_type');
+        $pdf = $this->billingService->renderInvoicePdf($invoice, $copyType);
 
         return $pdf->download("Invoice-{$invoice->invoice_no}.pdf");
     }
@@ -373,7 +376,7 @@ class InvoiceController extends Controller
     /**
      * Print / preview PDF inline in browser.
      */
-    public function printPdf(int $id): Response
+    public function printPdf(Request $request, int $id): Response
     {
         $invoice = Invoice::findOrFail($id);
 
@@ -383,7 +386,8 @@ class InvoiceController extends Controller
             ]);
         }
 
-        $pdf = $this->billingService->renderInvoicePdf($invoice);
+        $copyType = $request->query('copy_type');
+        $pdf = $this->billingService->renderInvoicePdf($invoice, $copyType);
 
         return $pdf->stream("Invoice-{$invoice->invoice_no}.pdf");
     }
@@ -391,7 +395,7 @@ class InvoiceController extends Controller
     /**
      * View full HTML invoice in browser.
      */
-    public function showHtml(int $id)
+    public function showHtml(Request $request, int $id)
     {
         $invoice = Invoice::with(['company', 'dealer', 'supply', 'items.product', 'payments'])->findOrFail($id);
 
@@ -400,7 +404,8 @@ class InvoiceController extends Controller
             return response($expiredHtml, 403)->header('Content-Type', 'text/html; charset=UTF-8');
         }
 
-        $html = $this->billingService->renderInvoiceHtml($invoice);
+        $copyType = $request->query('copy_type');
+        $html = $this->billingService->renderInvoiceHtml($invoice, $copyType);
 
         return response($html)
             ->header('Content-Type', 'text/html; charset=UTF-8')

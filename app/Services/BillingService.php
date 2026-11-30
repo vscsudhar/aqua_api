@@ -198,6 +198,8 @@ class BillingService
                     : ($settings->invoice_footer_notes ?? null),
                 'show_bank_details' => isset($data['show_bank_details']) ? (bool) $data['show_bank_details'] : false,
                 'show_contact_number' => isset($data['show_contact_number']) ? (bool) $data['show_contact_number'] : true,
+                'copy_type' => Invoice::normalizeCopyTypeSlug($data['copy_type'] ?? null),
+                'copy_type' => Invoice::normalizeCopyTypeSlug($data['copy_type'] ?? 'original'),
                 'idempotency_key' => $data['idempotency_key'] ?? null,
                 'created_by' => $user?->id,
             ]);
@@ -361,6 +363,12 @@ class BillingService
             }
             if (array_key_exists('show_contact_number', $data)) {
                 $invoice->show_contact_number = (bool) $data['show_contact_number'];
+            }
+            if (array_key_exists('copy_type', $data)) {
+                $invoice->copy_type = Invoice::normalizeCopyTypeSlug($data['copy_type']);
+            }
+            if (array_key_exists('copy_type', $data)) {
+                $invoice->copy_type = Invoice::normalizeCopyTypeSlug($data['copy_type']);
             }
             $invoice->updated_by = $user?->id;
 
@@ -744,7 +752,7 @@ class BillingService
     /**
      * Render professional A4 PDF for an invoice.
      */
-    public function renderInvoicePdf(Invoice $invoice)
+    public function renderInvoicePdf(Invoice $invoice, ?string $copyType = null)
     {
         $invoice->loadMissing(['company', 'dealer', 'supply', 'items.product', 'payments']);
         $companyId = $invoice->company_id ?: ($invoice->company?->id ?: 1);
@@ -758,26 +766,33 @@ class BillingService
             $logoUrl = $defaultSettings?->logo_url;
         }
 
-        // For server-side PDF generation, use local file path or public URL:
-        $logoSrc = $logoUrl;
+        // Resolve local logo file as base64 data URI so DomPDF never stalls on remote HTTP lookups
+        $logoSrc = null;
         $logoPath = $settings->logo_path ?: $company?->logo_path;
         if ($logoPath && Storage::disk('public')->exists($logoPath)) {
-            $logoSrc = Storage::disk('public')->path($logoPath);
+            $fullLogoPath = Storage::disk('public')->path($logoPath);
+            if (file_exists($fullLogoPath)) {
+                $mime = @mime_content_type($fullLogoPath) ?: 'image/png';
+                $logoSrc = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($fullLogoPath));
+            }
         }
+
+        $resolvedCopyType = $invoice->resolveCopyTypeLabel($copyType);
 
         $pdf = Pdf::loadView('invoices.pdf', [
             'invoice' => $invoice,
             'settings' => $settings,
             'logoUrl' => $logoSrc,
             'amountInWords' => $this->numberToIndianWords((float) $invoice->grand_total),
+            'copyType' => $resolvedCopyType,
             'isHtmlView' => false,
         ])->setPaper('a4', 'portrait')
           ->setOption([
               'defaultMediaType' => 'print',
-              'isRemoteEnabled' => true,
+              'isRemoteEnabled' => false,
               'isHtml5ParserEnabled' => true,
               'chroot' => [public_path(), base_path(), storage_path()],
-              'defaultFont' => 'Noto Sans',
+              'defaultFont' => 'DejaVu Sans',
           ]);
 
         return $pdf;
@@ -788,7 +803,7 @@ class BillingService
      * Always reloads the invoice fresh from the database before building the cache key
      * so that any payment updates made during the same request cycle are reflected.
      */
-    public function renderInvoiceHtml(Invoice $invoice)
+    public function renderInvoiceHtml(Invoice $invoice, ?string $copyType = null)
     {
         // Refresh from DB to pick up the latest paid_amount / balance_due / updated_at
         // that may have been written by recordPayment() or updateInvoice() earlier in the
@@ -810,11 +825,14 @@ class BillingService
         // Recalculate the live payment sum from the DB to guard against stale model state.
         $livePaySum = (float) $invoice->payments()->sum('amount');
 
-        // Cache key includes the live payment sum and updated_at timestamp so the HTML is
-        // regenerated whenever the invoice or its payments change.
-        $cacheKey = "invoice_html_view_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}";
+        $resolvedCopyType = $invoice->resolveCopyTypeLabel($copyType);
+        $copyHash = md5($resolvedCopyType);
 
-        return Cache::remember($cacheKey, 3600, function () use ($invoice, $settings, $logoUrl, $livePaySum) {
+        // Cache key includes the live payment sum, copy type, and updated_at timestamp so the HTML is
+        // regenerated whenever the invoice, its payments, or copy type change.
+        $cacheKey = "invoice_html_view_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}_{$copyHash}";
+
+        return Cache::remember($cacheKey, 3600, function () use ($invoice, $settings, $logoUrl, $livePaySum, $resolvedCopyType) {
             // Use the live sum for display so the rendered HTML is always accurate.
             $grandTotal = (float) $invoice->grand_total;
             $invoice->paid_amount  = round($livePaySum, 2);
@@ -830,6 +848,7 @@ class BillingService
                 'settings'      => $settings,
                 'logoUrl'       => $logoUrl,
                 'amountInWords' => $this->numberToIndianWords($grandTotal),
+                'copyType'      => $resolvedCopyType,
                 'isHtmlView'    => true,
             ])->render();
         });

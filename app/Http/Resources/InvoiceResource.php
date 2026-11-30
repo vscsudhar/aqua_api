@@ -32,6 +32,7 @@ class InvoiceResource extends JsonResource
             'place_of_supply' => $this->place_of_supply,
             'is_interstate' => (bool) $this->is_interstate,
             'invoice_type' => $this->invoice_type ?? ((float) $this->tax_total > 0 ? 'with_gst' : 'without_gst'),
+            'copy_type' => \App\Models\Invoice::normalizeCopyTypeSlug($this->copy_type),
             'dealer_supply_id' => $this->dealer_supply_id,
             'dealer_supply_no' => $this->supply?->supply_no,
             'subtotal' => (float) $this->subtotal,
