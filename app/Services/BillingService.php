@@ -627,17 +627,45 @@ class BillingService
                 $igstRate = 0.00;
                 $igstAmount = 0.00;
                 $taxRate = 0.00;
-            } elseif (isset($itemData['cgst_rate']) || isset($itemData['sgst_rate']) || isset($itemData['igst_rate'])) {
+            } elseif ($isInterstate) {
+                if (isset($itemData['igst_rate']) && ((float) $itemData['igst_rate'] > 0 || (isset($itemData['tax_rate']) && (float) $itemData['tax_rate'] == 0))) {
+                    $igstRate = (float) $itemData['igst_rate'];
+                } elseif (isset($itemData['tax_rate'])) {
+                    $igstRate = (float) $itemData['tax_rate'];
+                } elseif (isset($itemData['cgst_rate']) || isset($itemData['sgst_rate'])) {
+                    $combined = (float) ($itemData['cgst_rate'] ?? 0.00) + (float) ($itemData['sgst_rate'] ?? 0.00);
+                    $igstRate = $combined > 0 ? $combined : (float) ($product?->tax_rate ?? 0.00);
+                } else {
+                    $igstRate = (float) ($product?->tax_rate ?? 0.00);
+                }
+                $calc = $this->computeItemTax($qty, $price, $discount, $igstRate, true);
+                $cgstRate = $calc['cgst_rate'];
+                $cgstAmount = $calc['cgst_amount'];
+                $sgstRate = $calc['sgst_rate'];
+                $sgstAmount = $calc['sgst_amount'];
+                $igstRate = $calc['igst_rate'];
+                $igstAmount = $calc['igst_amount'];
+                $taxRate = $calc['tax_rate'];
+            } elseif (isset($itemData['cgst_rate']) || isset($itemData['sgst_rate'])) {
                 $cgstRate = (float) ($itemData['cgst_rate'] ?? 0.00);
                 $sgstRate = (float) ($itemData['sgst_rate'] ?? 0.00);
-                $igstRate = (float) ($itemData['igst_rate'] ?? 0.00);
-                $cgstAmount = round($taxableAmount * ($cgstRate / 100), 2);
-                $sgstAmount = round($taxableAmount * ($sgstRate / 100), 2);
-                $igstAmount = round($taxableAmount * ($igstRate / 100), 2);
-                $taxRate = $igstRate > 0 ? $igstRate : ($cgstRate + $sgstRate);
+                $igstRate = 0.00;
+                $igstAmount = 0.00;
+                if ($cgstRate == 0.00 && $sgstRate == 0.00 && ! isset($itemData['tax_rate']) && $product !== null) {
+                    $calc = $this->computeItemTax($qty, $price, $discount, (float) $product->tax_rate, false);
+                    $cgstRate = $calc['cgst_rate'];
+                    $cgstAmount = $calc['cgst_amount'];
+                    $sgstRate = $calc['sgst_rate'];
+                    $sgstAmount = $calc['sgst_amount'];
+                    $taxRate = $calc['tax_rate'];
+                } else {
+                    $cgstAmount = round($taxableAmount * ($cgstRate / 100), 2);
+                    $sgstAmount = round($taxableAmount * ($sgstRate / 100), 2);
+                    $taxRate = $cgstRate + $sgstRate;
+                }
             } else {
                 $taxRate = isset($itemData['tax_rate']) ? (float) $itemData['tax_rate'] : (float) ($product?->tax_rate ?? 0.00);
-                $calc = $this->computeItemTax($qty, $price, $discount, $taxRate, $isInterstate);
+                $calc = $this->computeItemTax($qty, $price, $discount, $taxRate, false);
                 $cgstRate = $calc['cgst_rate'];
                 $cgstAmount = $calc['cgst_amount'];
                 $sgstRate = $calc['sgst_rate'];
