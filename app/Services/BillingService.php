@@ -830,7 +830,7 @@ class BillingService
 
         // Cache key includes the live payment sum, copy type, and updated_at timestamp so the HTML is
         // regenerated whenever the invoice, its payments, or copy type change.
-        $cacheKey = "invoice_html_view_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}_{$copyHash}";
+        $cacheKey = "invoice_html_view_v2_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}_{$copyHash}";
 
         return Cache::remember($cacheKey, 3600, function () use ($invoice, $settings, $logoUrl, $livePaySum, $resolvedCopyType) {
             // Use the live sum for display so the rendered HTML is always accurate.
@@ -855,45 +855,72 @@ class BillingService
     }
 
     /**
-     * Convert numeric monetary amount into Indian Rupee words (e.g. "Three Thousand Five Hundred").
+     * Convert numeric monetary amount into Indian Rupee words (e.g. "Rupees Eleven Thousand Nine Hundred Ninety Seven Only").
      */
     public function numberToIndianWords(float $number): string
     {
-        $no = floor($number);
-        $decimal = round(($number - $no) * 100);
-        $digits_length = strlen($no);
-        $i = 0;
-        $str = [];
         $words = [
-            0 => '', 1 => 'One', 2 => 'Two',
-            3 => 'Three', 4 => 'Four', 5 => 'Five', 6 => 'Six',
-            7 => 'Seven', 8 => 'Eight', 9 => 'Nine',
-            10 => 'Ten', 11 => 'Eleven', 12 => 'Twelve',
-            13 => 'Thirteen', 14 => 'Fourteen', 15 => 'Fifteen',
-            16 => 'Sixteen', 17 => 'Seventeen', 18 => 'Eighteen',
-            19 => 'Nineteen', 20 => 'Twenty', 30 => 'Thirty',
-            40 => 'Forty', 50 => 'Fifty', 60 => 'Sixty',
-            70 => 'Seventy', 80 => 'Eighty', 90 => 'Ninety',
+            0 => '', 1 => 'One', 2 => 'Two', 3 => 'Three', 4 => 'Four',
+            5 => 'Five', 6 => 'Six', 7 => 'Seven', 8 => 'Eight', 9 => 'Nine',
+            10 => 'Ten', 11 => 'Eleven', 12 => 'Twelve', 13 => 'Thirteen',
+            14 => 'Fourteen', 15 => 'Fifteen', 16 => 'Sixteen', 17 => 'Seventeen',
+            18 => 'Eighteen', 19 => 'Nineteen', 20 => 'Twenty', 30 => 'Thirty',
+            40 => 'Forty', 50 => 'Fifty', 60 => 'Sixty', 70 => 'Seventy',
+            80 => 'Eighty', 90 => 'Ninety',
         ];
-        $digits = ['', 'Hundred', 'Thousand', 'Lakh', 'Crore'];
-        while ($i < $digits_length) {
-            $divider = ($i == 2) ? 10 : 100;
-            $number = floor($no % $divider);
-            $no = floor($no / $divider);
-            $i += ($divider == 10) ? 1 : 2;
-            if ($number) {
-                $plural = (($counter = count($str)) && $number > 9) ? 's' : null;
-                $hundred = ($counter == 1 && $str[0]) ? ' and ' : null;
-                $str[] = ($number < 21) ? $words[$number].' '.$digits[$counter].$plural.' '.$hundred
-                    : $words[floor($number / 10) * 10].' '.$words[$number % 10].' '.$digits[$counter].$plural.' '.$hundred;
-            } else {
-                $str[] = null;
-            }
-        }
-        $Rupees = implode('', array_reverse($str));
-        $paise = ($decimal > 0) ? ' and '.($words[$decimal / 10] ?? '').' '.($words[$decimal % 10] ?? '').' Paise' : '';
 
-        return ($Rupees ? 'Rupees '.trim($Rupees) : 'Zero Rupees').$paise.' Only';
+        $convertBelowHundred = function (int $n) use ($words): string {
+            if ($n <= 0) {
+                return '';
+            }
+            if ($n < 21) {
+                return $words[$n];
+            }
+            $tens = intdiv($n, 10) * 10;
+            $ones = $n % 10;
+
+            return trim($words[$tens].($ones > 0 ? ' '.$words[$ones] : ''));
+        };
+
+        $convertIndian = function (int $n) use (&$convertIndian, $convertBelowHundred): string {
+            if ($n <= 0) {
+                return '';
+            }
+            $parts = [];
+            if ($n >= 10000000) {
+                $parts[] = $convertIndian(intdiv($n, 10000000)).' Crore';
+                $n %= 10000000;
+            }
+            if ($n >= 100000) {
+                $parts[] = $convertBelowHundred(intdiv($n, 100000)).' Lakh';
+                $n %= 100000;
+            }
+            if ($n >= 1000) {
+                $parts[] = $convertBelowHundred(intdiv($n, 1000)).' Thousand';
+                $n %= 1000;
+            }
+            if ($n >= 100) {
+                $parts[] = $convertBelowHundred(intdiv($n, 100)).' Hundred';
+                $n %= 100;
+            }
+            if ($n > 0) {
+                $parts[] = $convertBelowHundred($n);
+            }
+
+            return trim(implode(' ', $parts));
+        };
+
+        $whole = (int) floor(abs($number));
+        $paise = (int) round((abs($number) - $whole) * 100);
+        if ($paise >= 100) {
+            $whole += 1;
+            $paise -= 100;
+        }
+
+        $rupeesText = $whole > 0 ? 'Rupees '.$convertIndian($whole) : 'Zero Rupees';
+        $paiseText = $paise > 0 ? ' and '.$convertBelowHundred($paise).' Paise' : '';
+
+        return $rupeesText.$paiseText.' Only';
     }
 
     /**

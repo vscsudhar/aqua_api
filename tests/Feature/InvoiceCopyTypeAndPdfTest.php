@@ -197,4 +197,55 @@ class InvoiceCopyTypeAndPdfTest extends TestCase
             ->assertStatus(200)
             ->assertSee('ORIGINAL FOR BUYER');
     }
+
+    public function test_amount_in_words_and_html_layout_corrections(): void
+    {
+        $billing = app(\App\Services\BillingService::class);
+
+        $this->assertEquals('Rupees One Thousand Only', $billing->numberToIndianWords(1000));
+        $this->assertEquals('Rupees One Thousand Nine Hundred Ninety Seven Only', $billing->numberToIndianWords(1997));
+        $this->assertEquals('Rupees Eleven Thousand Nine Hundred Ninety Seven Only', $billing->numberToIndianWords(11997));
+        $this->assertEquals('Rupees Twenty Five Thousand Four Hundred Fifty Only', $billing->numberToIndianWords(25450));
+        $this->assertEquals('Rupees Ninety Nine Thousand Nine Hundred Ninety Nine Only', $billing->numberToIndianWords(99999));
+        $this->assertEquals('Rupees Eleven Thousand Nine Hundred Ninety Seven and Fifty Paise Only', $billing->numberToIndianWords(11997.50));
+
+        Sanctum::actingAs($this->user);
+
+        // 10167.00 + 18% GST = 11997.06 -> grand_total rounded = 11997.00
+        $res = $this->postJson('/api/v1/invoices', [
+            'customer_type' => 'dealer',
+            'dealer_id' => $this->dealer->id,
+            'customer_name' => $this->dealer->name,
+            'invoice_type' => 'with_gst',
+            'copy_type' => 'triplicate',
+            'invoice_date' => '2026-12-01',
+            'terms' => 'Goods once sold will not be taken back.',
+            'status' => 'finalized',
+            'is_final' => true,
+            'items' => [
+                [
+                    'product_id' => $this->product->id,
+                    'item_description' => '20L Mineral Water',
+                    'quantity' => 1,
+                    'unit' => 'Can',
+                    'unit_price' => 10166.94,
+                    'cgst_rate' => 9,
+                    'sgst_rate' => 9,
+                ],
+            ],
+        ])->assertStatus(201);
+
+        $invoiceId = $res->json('data.id');
+        $htmlRes = $this->get("/api/v1/invoices/{$invoiceId}/view?copy_type=triplicate")
+            ->assertStatus(200);
+
+        $content = $htmlRes->getContent();
+        $this->assertStringContainsString('Rupees Eleven Thousand Nine Hundred Ninety Seven Only', $content);
+        $this->assertStringNotContainsString('Thousands', $content);
+        $this->assertStringContainsString('width: 7%;', $content);
+        $this->assertStringContainsString('width: 8%;', $content);
+        $this->assertStringContainsString('width: 9%;', $content);
+        $this->assertStringContainsString('color: #003366; text-transform: uppercase; margin-bottom: 1pt;">Declaration / Disclaimer:', $content);
+        $this->assertStringContainsString('color: #003366; padding: 2.5pt 0;">Grand Total', $content);
+    }
 }

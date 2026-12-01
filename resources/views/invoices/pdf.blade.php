@@ -586,10 +586,10 @@
                         <th style="width: {{ $isWithoutGst ? '5%' : '4.5%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">S.No</th>
                         <th style="width: {{ $isWithoutGst ? '35%' : '24%' }}; padding: 4.5pt 3pt; font-size: 8.5pt; font-weight: bold; text-align: left; border-right: 1pt solid #1e293b;">Product Name</th>
                         <th style="width: {{ $isWithoutGst ? '10%' : '9.5%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">HSN</th>
-                        <th style="width: {{ $isWithoutGst ? '8%' : '5.5%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">Qty</th>
-                        <th style="width: {{ $isWithoutGst ? '10%' : '9.5%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">UOM</th>
+                        <th style="width: {{ $isWithoutGst ? '8%' : '7%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">Qty</th>
+                        <th style="width: {{ $isWithoutGst ? '10%' : '8%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">UOM</th>
                         <th style="width: {{ $isWithoutGst ? '10%' : '8.5%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: right; border-right: 1pt solid #1e293b;">Rate</th>
-                        <th style="width: {{ $isWithoutGst ? '11%' : '10%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: right; border-right: 1pt solid #1e293b;">Amount</th>
+                        <th style="width: {{ $isWithoutGst ? '11%' : '9%' }}; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: right; border-right: 1pt solid #1e293b;">Amount</th>
                         @if(!$isWithoutGst)
                         <th style="width: 9%; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">SGST</th>
                         <th style="width: 9%; padding: 4.5pt 2pt; font-size: 8.5pt; font-weight: bold; text-align: center; border-right: 1pt solid #1e293b;">CGST</th>
@@ -804,7 +804,7 @@
                         @endphp
                         @if(!empty($disclaimerText))
                         <div style="margin-top: 3pt; padding: 2.5pt 5pt; background-color: #f8fafc; border: 0.5pt solid #cbd5e1; border-radius: 2pt;">
-                            <div style="font-size: 8pt; font-weight: bold; color: #0284c7; text-transform: uppercase; margin-bottom: 1pt;">Declaration / Disclaimer:</div>
+                            <div style="font-size: 8pt; font-weight: bold; color: #003366; text-transform: uppercase; margin-bottom: 1pt;">Declaration / Disclaimer:</div>
                             <div style="font-size: 8pt; color: #334155; line-height: 1.25; white-space: pre-line;">{!! nl2br(e($disclaimerText)) !!}</div>
                         </div>
                         @endif
@@ -874,8 +874,8 @@
                             </tr>
                             @endif
                             <tr style="border-top: 0.5pt solid #cbd5e1;">
-                                <td style="font-size: 11.5pt; font-weight: bold; color: #0284c7; padding: 2.5pt 0;">Grand Total</td>
-                                <td style="font-size: 14pt; font-weight: bold; text-align: right; color: #0284c7; padding: 2.5pt 0;">₹{{ formatInvoiceAmount($invoice->grand_total ?? $invoice->total_amount ?? 0) }}</td>
+                                <td style="font-size: 11.5pt; font-weight: bold; color: #003366; padding: 2.5pt 0;">Grand Total</td>
+                                <td style="font-size: 14pt; font-weight: bold; text-align: right; color: #003366; padding: 2.5pt 0;">₹{{ formatInvoiceAmount($invoice->grand_total ?? $invoice->total_amount ?? 0) }}</td>
                             </tr>
                         </table>
 
