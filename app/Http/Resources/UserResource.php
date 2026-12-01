@@ -56,7 +56,6 @@ class UserResource extends JsonResource
             'company_code' => $company?->company_code,
             'company_name' => $company?->name,
             'company_logo' => $company?->logo_url,
-            'app_access' => $company?->resolvedAppAccess() ?? 'aqua',
             'plan' => $plan ? [
                 'id' => $plan->id,
                 'name' => $plan->name,

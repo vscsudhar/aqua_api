@@ -23,7 +23,6 @@ class Company extends Model
         'plan_id',
         'expires_at',
         'status',
-        'app_access',
         'email',
         'phone',
         'address',
@@ -169,36 +168,5 @@ class Company extends Model
         return !empty($this->owner_company_id)
             || empty($this->plan_id)
             || $this->company_type === 'dealer';
-    }
-
-    public const APP_ACCESS_OPTIONS = ['aqua', 'dockrent', 'both'];
-
-    public function resolvedAppAccess(): string
-    {
-        $val = strtolower(trim((string) ($this->app_access ?? 'aqua')));
-
-        return in_array($val, self::APP_ACCESS_OPTIONS, true) ? $val : 'aqua';
-    }
-
-    public function allowsAquaApp(): bool
-    {
-        return in_array($this->resolvedAppAccess(), ['aqua', 'both'], true);
-    }
-
-    public function allowsDockRentApp(): bool
-    {
-        return in_array($this->resolvedAppAccess(), ['dockrent', 'both'], true);
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function allowedApps(): array
-    {
-        return match ($this->resolvedAppAccess()) {
-            'dockrent' => ['dockrent'],
-            'both' => ['aqua', 'dockrent'],
-            default => ['aqua'],
-        };
     }
 }

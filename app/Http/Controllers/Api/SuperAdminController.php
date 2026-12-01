@@ -7,9 +7,7 @@ use App\Http\Resources\UserResource;
 use App\Models\Company;
 use App\Models\CompanySetting;
 use App\Models\Plan;
-use App\Models\SyncOutboxEvent;
 use App\Models\User;
-use App\Services\CentralAuth\DockRentSyncService;
 use App\Services\EmailValidationService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
@@ -22,10 +20,6 @@ use Illuminate\Support\Str;
 class SuperAdminController extends Controller
 {
     use ApiResponseTrait;
-
-    public function __construct(
-        private readonly DockRentSyncService $dockRentSyncService,
-    ) {}
 
     /**
      * Super Admin login.
@@ -157,7 +151,6 @@ class SuperAdminController extends Controller
             'admin_password' => 'required|string|min:6',
             'plan_id' => 'required|exists:plans,id',
             'status' => 'nullable|in:active,inactive',
-            'app_access' => 'nullable|in:aqua,dockrent,both',
             'admin_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:50',
             'address' => 'nullable|string',
@@ -201,7 +194,6 @@ class SuperAdminController extends Controller
                 'plan_id' => $plan->id,
                 'expires_at' => $expiresAt,
                 'status' => $status,
-                'app_access' => $request->input('app_access', 'aqua'),
                 'email' => strtolower(trim($request->input('admin_email'))),
                 'phone' => $request->input('phone'),
                 'address' => $request->input('address'),
@@ -258,35 +250,22 @@ class SuperAdminController extends Controller
                 ]);
             }, $defaultUnits));
 
-            $outboxEvents = [];
-            if ($company->allowsDockRentApp()) {
-                $outboxEvents[] = $this->dockRentSyncService->recordCompanySync($company);
-                $outboxEvents[] = $this->dockRentSyncService->recordUserSync($adminUser);
-            }
-
             return [
-                'outbox_events' => $outboxEvents,
-                'response' => [
-                    'company' => $company->load(['plan', 'adminUser']),
-                    'credentials' => [
-                        'company_name' => $company->name,
-                        'company_id' => $company->company_code,
-                        'admin_user_id' => $adminUser->id,
-                        'admin_email' => $adminUser->email,
-                        'temporary_password' => $adminPassword,
-                        'assigned_plan' => $plan->name,
-                        'max_users' => $plan->max_users,
-                        'account_status' => $company->status,
-                    ],
+                'company' => $company->load(['plan', 'adminUser']),
+                'credentials' => [
+                    'company_name' => $company->name,
+                    'company_id' => $company->company_code,
+                    'admin_user_id' => $adminUser->id,
+                    'admin_email' => $adminUser->email,
+                    'temporary_password' => $adminPassword,
+                    'assigned_plan' => $plan->name,
+                    'max_users' => $plan->max_users,
+                    'account_status' => $company->status,
                 ],
             ];
         });
 
-        foreach ($result['outbox_events'] as $event) {
-            $this->dockRentSyncService->dispatchAfterCommit($event);
-        }
-
-        return $this->successResponse($result['response'], 'Company and Admin account created successfully.', 201);
+        return $this->successResponse($result, 'Company and Admin account created successfully.', 201);
     }
 
     /**
@@ -310,7 +289,6 @@ class SuperAdminController extends Controller
             'name' => 'required|string|max:255',
             'plan_id' => 'required|exists:plans,id',
             'status' => 'required|in:active,inactive',
-            'app_access' => 'nullable|in:aqua,dockrent,both',
             'phone' => 'nullable|string|max:50',
             'address' => 'nullable|string',
         ]);
@@ -322,10 +300,6 @@ class SuperAdminController extends Controller
             'phone' => $request->input('phone'),
             'address' => $request->input('address'),
         ];
-
-        if ($request->filled('app_access')) {
-            $updateData['app_access'] = $request->input('app_access');
-        }
 
         if ($company->plan_id != $request->input('plan_id')) {
             $newPlan = Plan::find($request->input('plan_id'));
@@ -341,60 +315,7 @@ class SuperAdminController extends Controller
             $updateData['expires_at'] = now()->addDays($days)->toDateString();
         }
 
-        $previousAllowsDockRent = $company->allowsDockRentApp();
-        $previousStatus = $company->status;
-
-        $syncOutcome = DB::transaction(function () use ($company, $updateData, $previousAllowsDockRent, $previousStatus): array {
-            $company->update($updateData);
-            $company->refresh();
-
-            $nowAllowsDockRent = $company->allowsDockRentApp();
-            $isDeactivating = $previousStatus === 'active' && $company->status === 'inactive';
-            $isStrictRevocation = ($previousAllowsDockRent && ! $nowAllowsDockRent)
-                || ($previousAllowsDockRent && $isDeactivating);
-
-            $blockingEvent = null;
-            $asyncEvents = [];
-
-            if ($isStrictRevocation) {
-                $reason = $isDeactivating ? 'company_deactivated' : 'app_access_narrowed';
-                $blockingEvent = $this->dockRentSyncService->recordRevocation(
-                    reason: $reason,
-                    externalCompanyId: $company->id,
-                    appAccess: $company->resolvedAppAccess(),
-                );
-            } elseif ($previousAllowsDockRent || $nowAllowsDockRent) {
-                $asyncEvents[] = $this->dockRentSyncService->recordCompanySync($company);
-
-                // Newly granted DockRent access: queue user provisioning for existing company users.
-                if (! $previousAllowsDockRent && $nowAllowsDockRent) {
-                    $users = User::withoutGlobalScopes()->where('company_id', $company->id)->get();
-                    foreach ($users as $u) {
-                        $asyncEvents[] = $this->dockRentSyncService->recordUserSync($u);
-                    }
-                }
-            }
-
-            return [
-                'blocking_event' => $blockingEvent,
-                'async_events' => $asyncEvents,
-            ];
-        });
-
-        if ($syncOutcome['blocking_event'] !== null && $this->dockRentSyncService->isConfigured()) {
-            $delivery = $this->dockRentSyncService->deliverBlocking($syncOutcome['blocking_event']);
-            if (! $delivery['ok']) {
-                return $this->errorResponse(
-                    $delivery['message'],
-                    $delivery['status'],
-                    ['sync' => ["Strict DockRent revocation pending (event {$delivery['event_id']})."]],
-                );
-            }
-        }
-
-        foreach ($syncOutcome['async_events'] as $event) {
-            $this->dockRentSyncService->dispatchAfterCommit($event);
-        }
+        $company->update($updateData);
 
         return $this->successResponse($company->load(['plan', 'adminUser']), 'Company updated successfully.');
     }
@@ -405,43 +326,8 @@ class SuperAdminController extends Controller
     public function companiesToggleStatus(int $id): JsonResponse
     {
         $company = Company::mainCompanies()->findOrFail($id);
-        $previousStatus = $company->status;
-        $allowsDockRent = $company->allowsDockRentApp();
-
-        $syncOutcome = DB::transaction(function () use ($company, $previousStatus, $allowsDockRent): array {
-            $company->status = $company->status === 'active' ? 'inactive' : 'active';
-            $company->save();
-
-            $blockingEvent = null;
-            $asyncEvent = null;
-
-            if ($allowsDockRent) {
-                if ($previousStatus === 'active' && $company->status === 'inactive') {
-                    $blockingEvent = $this->dockRentSyncService->recordRevocation(
-                        reason: 'company_deactivated',
-                        externalCompanyId: $company->id,
-                    );
-                } else {
-                    $asyncEvent = $this->dockRentSyncService->recordCompanySync($company);
-                }
-            }
-
-            return [
-                'blocking_event' => $blockingEvent,
-                'async_event' => $asyncEvent,
-            ];
-        });
-
-        if ($syncOutcome['blocking_event'] !== null && $this->dockRentSyncService->isConfigured()) {
-            $delivery = $this->dockRentSyncService->deliverBlocking($syncOutcome['blocking_event']);
-            if (! $delivery['ok']) {
-                return $this->errorResponse($delivery['message'], $delivery['status']);
-            }
-        }
-
-        if ($syncOutcome['async_event'] !== null) {
-            $this->dockRentSyncService->dispatchAfterCommit($syncOutcome['async_event']);
-        }
+        $company->status = $company->status === 'active' ? 'inactive' : 'active';
+        $company->save();
 
         return $this->successResponse($company, "Company marked as {$company->status}.");
     }
@@ -454,13 +340,9 @@ class SuperAdminController extends Controller
         $company = Company::mainCompanies()->findOrFail($id);
         $companyName = $company->name;
         $companyCode = $company->company_code;
-        $allowsDockRent = $company->allowsDockRentApp();
 
-        $blockingEvent = DB::transaction(function () use ($company, $allowsDockRent) {
+        DB::transaction(function () use ($company) {
             $companyId = $company->id;
-            $event = $allowsDockRent
-                ? $this->dockRentSyncService->recordRevocation('company_deactivated', externalCompanyId: $companyId)
-                : null;
 
             // 1. Get user IDs to delete tokens
             $userIds = User::withoutGlobalScopes()->where('company_id', $companyId)->pluck('id');
@@ -510,16 +392,7 @@ class SuperAdminController extends Controller
 
             // 5. Delete company
             $company->delete();
-
-            return $event;
         });
-
-        if ($blockingEvent !== null && $this->dockRentSyncService->isConfigured()) {
-            $delivery = $this->dockRentSyncService->deliverBlocking($blockingEvent);
-            if (! $delivery['ok']) {
-                return $this->errorResponse($delivery['message'], $delivery['status']);
-            }
-        }
 
         return $this->successResponse(
             null,
@@ -592,29 +465,16 @@ class SuperAdminController extends Controller
             $roleInput = 'sales_rep';
         }
 
-        $tx = DB::transaction(function () use ($company, $request, $email, $username, $roleInput): array {
-            $user = User::create([
-                'company_id' => $company->id,
-                'name' => trim($request->input('name')),
-                'email' => $email,
-                'username' => $username,
-                'phone' => $request->input('phone'),
-                'password' => Hash::make($request->input('password')),
-                'role' => $roleInput,
-                'is_active' => true,
-            ]);
-
-            $outboxEvent = $company->allowsDockRentApp()
-                ? $this->dockRentSyncService->recordUserSync($user)
-                : null;
-
-            return ['user' => $user, 'event' => $outboxEvent];
-        });
-
-        $user = $tx['user'];
-        if ($tx['event'] !== null) {
-            $this->dockRentSyncService->dispatchAfterCommit($tx['event']);
-        }
+        $user = User::create([
+            'company_id' => $company->id,
+            'name' => trim($request->input('name')),
+            'email' => $email,
+            'username' => $username,
+            'phone' => $request->input('phone'),
+            'password' => Hash::make($request->input('password')),
+            'role' => $roleInput,
+            'is_active' => true,
+        ]);
 
         return $this->successResponse([
             'user' => new UserResource($user),
@@ -692,17 +552,7 @@ class SuperAdminController extends Controller
             $user->username = trim($request->input('username'));
         }
 
-        $outboxEvent = DB::transaction(function () use ($user, $company) {
-            $user->save();
-
-            return $company->allowsDockRentApp()
-                ? $this->dockRentSyncService->recordUserSync($user)
-                : null;
-        });
-
-        if ($outboxEvent !== null) {
-            $this->dockRentSyncService->dispatchAfterCommit($outboxEvent);
-        }
+        $user->save();
 
         $credentials = null;
         if ($passwordChanged) {
@@ -732,40 +582,9 @@ class SuperAdminController extends Controller
      */
     public function companyUsersToggleStatus(int $id, int $userId): JsonResponse
     {
-        $user = User::withoutGlobalScopes()->with('company')->where('company_id', $id)->findOrFail($userId);
-        $allowsDockRent = $user->company?->allowsDockRentApp() ?? false;
-
-        $tx = DB::transaction(function () use ($user, $allowsDockRent): array {
-            $user->is_active = ! $user->is_active;
-            $user->save();
-
-            $blockingEvent = null;
-            $asyncEvent = null;
-
-            if ($allowsDockRent) {
-                if (! $user->is_active) {
-                    $blockingEvent = $this->dockRentSyncService->recordRevocation(
-                        reason: 'user_deactivated',
-                        externalUserId: $user->id,
-                    );
-                } else {
-                    $asyncEvent = $this->dockRentSyncService->recordUserSync($user);
-                }
-            }
-
-            return ['blocking' => $blockingEvent, 'async' => $asyncEvent];
-        });
-
-        if ($tx['blocking'] !== null && $this->dockRentSyncService->isConfigured()) {
-            $delivery = $this->dockRentSyncService->deliverBlocking($tx['blocking']);
-            if (! $delivery['ok']) {
-                return $this->errorResponse($delivery['message'], $delivery['status']);
-            }
-        }
-
-        if ($tx['async'] !== null) {
-            $this->dockRentSyncService->dispatchAfterCommit($tx['async']);
-        }
+        $user = User::withoutGlobalScopes()->where('company_id', $id)->findOrFail($userId);
+        $user->is_active = !$user->is_active;
+        $user->save();
 
         return $this->successResponse(new UserResource($user), "User status updated to " . ($user->is_active ? 'active' : 'inactive') . ".");
     }
@@ -775,82 +594,13 @@ class SuperAdminController extends Controller
      */
     public function companyUsersDestroy(int $id, int $userId): JsonResponse
     {
-        $user = User::withoutGlobalScopes()->with('company')->where('company_id', $id)->findOrFail($userId);
+        $user = User::withoutGlobalScopes()->where('company_id', $id)->findOrFail($userId);
         if ($user->role === 'admin') {
             return $this->errorResponse('Cannot delete the primary company admin account.', 422);
         }
-
-        $allowsDockRent = $user->company?->allowsDockRentApp() ?? false;
-        $blockingEvent = DB::transaction(function () use ($user, $allowsDockRent) {
-            $event = $allowsDockRent
-                ? $this->dockRentSyncService->recordRevocation(
-                    reason: 'membership_removed',
-                    externalCompanyId: $user->company_id,
-                    externalUserId: $user->id,
-                )
-                : null;
-
-            $user->delete();
-
-            return $event;
-        });
-
-        if ($blockingEvent !== null && $this->dockRentSyncService->isConfigured()) {
-            $delivery = $this->dockRentSyncService->deliverBlocking($blockingEvent);
-            if (! $delivery['ok']) {
-                return $this->errorResponse($delivery['message'], $delivery['status']);
-            }
-        }
+        $user->delete();
 
         return $this->successResponse(null, 'User deleted successfully.');
-    }
-
-    /**
-     * Safe diagnostic list of outbound DockRent sync outbox events (no secrets exposed).
-     */
-    public function syncOutboxIndex(Request $request): JsonResponse
-    {
-        $status = $request->query('status');
-        $events = SyncOutboxEvent::query()
-            ->when($status, fn ($q) => $q->where('status', $status))
-            ->orderByDesc('id')
-            ->limit(100)
-            ->get([
-                'id',
-                'event_id',
-                'event_type',
-                'aggregate_type',
-                'aggregate_id',
-                'is_strict_blocking',
-                'status',
-                'attempt_count',
-                'max_attempts',
-                'last_http_status',
-                'last_error',
-                'next_retry_at',
-                'delivered_at',
-                'created_at',
-            ]);
-
-        return $this->successResponse($events, 'Sync outbox events retrieved.');
-    }
-
-    /**
-     * Manually retry a failed or pending outbox event.
-     */
-    public function syncOutboxRetry(int $id): JsonResponse
-    {
-        $event = SyncOutboxEvent::query()->findOrFail($id);
-        if ($event->status === SyncOutboxEvent::STATUS_DELIVERED) {
-            return $this->successResponse($event, 'Outbox event already delivered.');
-        }
-
-        $res = $this->dockRentSyncService->deliverBlocking($event);
-        if (! $res['ok']) {
-            return $this->errorResponse($res['message'], $res['status']);
-        }
-
-        return $this->successResponse($event->fresh(), 'Outbox event delivered successfully.');
     }
 
     /**

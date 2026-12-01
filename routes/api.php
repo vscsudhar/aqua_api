@@ -12,7 +12,6 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DealerController;
 use App\Http\Controllers\Api\DealerLedgerReportController;
 use App\Http\Controllers\Api\DealerPriceController;
-use App\Http\Controllers\Api\InternalAuthController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\PasswordResetController;
@@ -24,7 +23,6 @@ use App\Http\Controllers\Api\SupplierController;
 use App\Http\Controllers\Api\TaxRateController;
 use App\Http\Controllers\Api\UnitController;
 use App\Http\Middleware\SuperAdminMiddleware;
-use App\Http\Middleware\VerifyInternalAuthSignature;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -75,10 +73,6 @@ Route::prefix('v1')->group(function () {
             Route::put('/plans/{id}', [SuperAdminController::class, 'plansUpdate']);
             Route::patch('/plans/{id}/toggle-status', [SuperAdminController::class, 'plansToggleStatus']);
             Route::delete('/plans/{id}', [SuperAdminController::class, 'plansDestroy']);
-
-            // Outbound DockRent Sync Diagnostics
-            Route::get('/sync-outbox', [SuperAdminController::class, 'syncOutboxIndex']);
-            Route::post('/sync-outbox/{id}/retry', [SuperAdminController::class, 'syncOutboxRetry']);
         });
     });
 
@@ -87,22 +81,12 @@ Route::prefix('v1')->group(function () {
     // ==========================================
     Route::prefix('auth')->group(function () {
         Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:120,1')->name('login');
-        Route::post('/unified-login', [AuthController::class, 'unifiedLogin'])->middleware('throttle:120,1');
-        Route::post('/select-app', [AuthController::class, 'selectApp'])->middleware('throttle:120,1');
         Route::post('/forgot-password', [PasswordResetController::class, 'forgotPassword'])->middleware('throttle:60,1');
         Route::post('/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:60,1');
     });
 
-    // Server-to-Server Central Credential & Exchange Verification
-    Route::prefix('internal/auth')
-        ->middleware([VerifyInternalAuthSignature::class, 'throttle:60,1'])
-        ->group(function () {
-            Route::post('/verify-credentials', [InternalAuthController::class, 'verifyCredentials'])->middleware('throttle:30,1');
-            Route::post('/exchange-code', [InternalAuthController::class, 'exchangeCode']);
-        });
-
     // Profile Management (Authenticated User - aqua_user & tenant users)
-    Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureCompanyPlanActiveMiddleware::class])->group(function () {
+    Route::middleware('auth:sanctum')->group(function () {
         Route::get('/profile', [ProfileController::class, 'show']);
         Route::put('/profile', [ProfileController::class, 'update']);
         Route::post('/profile/change-password', [ProfileController::class, 'changePassword']);
@@ -346,7 +330,7 @@ Route::get('/backup-check', function () {
 });
 
 // Root fallback for /api/profile (without v1 prefix)
-Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureCompanyPlanActiveMiddleware::class])->group(function () {
+Route::middleware('auth:sanctum')->group(function () {
     Route::get('/profile', [ProfileController::class, 'show']);
     Route::put('/profile', [ProfileController::class, 'update']);
 });
