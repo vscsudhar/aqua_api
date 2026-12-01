@@ -178,7 +178,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/{id}/payments', [InvoiceController::class, 'recordPayment']);
             Route::get('/{id}/urls', [InvoiceController::class, 'urls']);
             Route::get('/{id}/pdf', [InvoiceController::class, 'downloadPdf']);
-            Route::get('/{id}/download', [InvoiceController::class, 'downloadPdf']);
+            Route::get('/{id}/download', [InvoiceController::class, 'requestDownloadUrl']);
             Route::get('/{id}/print', [InvoiceController::class, 'printPdf']);
             Route::get('/{id}/html', [InvoiceController::class, 'showHtml']);
             Route::get('/{id}/view', [InvoiceController::class, 'showHtml']);

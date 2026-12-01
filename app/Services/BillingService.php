@@ -827,6 +827,60 @@ class BillingService
     }
 
     /**
+     * Generate an invoice PDF, save it to private temporary storage, clean up expired files,
+     * and return a temporary signed download URL + metadata.
+     */
+    public function generateAndStoreInvoicePdf(Invoice $invoice, ?string $copyType = null): array
+    {
+        $copySlug = Invoice::normalizeCopyTypeSlug($copyType ?: $invoice->copy_type);
+        $safeInvoiceNo = preg_replace('/[\\\\\/:*?"<>|]/', '_', $invoice->invoice_no ?? (string) $invoice->id);
+        $copySuffix = match ($copySlug) {
+            'duplicate' => 'Duplicate_Copy',
+            'triplicate' => 'Triplicate_Copy',
+            default => 'Original_Copy',
+        };
+        $downloadFilename = "Invoice_{$safeInvoiceNo}_{$copySuffix}.pdf";
+
+        // Cleanup temporary invoice PDFs older than 60 minutes
+        $disk = Storage::disk('local');
+        $dir = 'temp_invoices';
+        if ($disk->exists($dir)) {
+            $cutoff = now()->subMinutes(60)->getTimestamp();
+            foreach ($disk->files($dir) as $existingFile) {
+                if ($disk->lastModified($existingFile) < $cutoff) {
+                    $disk->delete($existingFile);
+                }
+            }
+        }
+
+        $pdf = $this->renderInvoicePdf($invoice, $copySlug);
+        $token = substr(hash('sha256', $invoice->id.'|'.$copySlug.'|'.microtime(true)), 0, 12);
+        $storageFilename = "invoice_{$invoice->id}_{$copySlug}_{$token}.pdf";
+        $storagePath = "{$dir}/{$storageFilename}";
+        $disk->put($storagePath, $pdf->output());
+
+        $expiresAt = now()->addMinutes(30);
+        $downloadUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.download',
+            $expiresAt,
+            [
+                'id' => $invoice->id,
+                'copy_type' => $copySlug,
+                'file' => $storageFilename,
+            ]
+        );
+
+        return [
+            'download_url' => $downloadUrl,
+            'copy_type' => $copySlug,
+            'file_type' => 'application/pdf',
+            'filename' => $downloadFilename,
+            'storage_path' => $storagePath,
+            'expires_at' => $expiresAt->toIso8601String(),
+        ];
+    }
+
+    /**
      * Render professional HTML invoice view.
      * Always reloads the invoice fresh from the database before building the cache key
      * so that any payment updates made during the same request cycle are reflected.

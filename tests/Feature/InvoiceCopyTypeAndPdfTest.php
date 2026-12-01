@@ -292,8 +292,9 @@ class InvoiceCopyTypeAndPdfTest extends TestCase
         ]);
         Sanctum::actingAs($otherUser);
         $this->getJson("/api/v1/invoices/{$invoiceId}/urls?copy_type=original")->assertStatus(404);
+        $this->getJson("/api/v1/invoices/{$invoiceId}/download?copy_type=original")->assertStatus(404);
 
-        // Original company retrieves signed URLs for Original, Duplicate, Triplicate
+        // Original company retrieves signed URLs and storage-backed download_url for Original, Duplicate, Triplicate
         Sanctum::actingAs($this->user);
 
         foreach ([
@@ -301,13 +302,21 @@ class InvoiceCopyTypeAndPdfTest extends TestCase
             'duplicate' => 'DUPLICATE FOR TRANSPORTER',
             'triplicate' => 'TRIPLICATE FOR SUPPLIER',
         ] as $slug => $expectedLabel) {
+            // Request PDF generation & signed download_url JSON response
+            $dlApiRes = $this->getJson("/api/v1/invoices/{$invoiceId}/download?copy_type={$slug}")
+                ->assertStatus(200)
+                ->assertJsonPath('success', true)
+                ->assertJsonPath('data.copy_type', $slug)
+                ->assertJsonPath('data.file_type', 'application/pdf');
+            $generatedDownloadUrl = $dlApiRes->json('data.download_url');
+            $this->assertNotEmpty($generatedDownloadUrl);
+
             $urlsRes = $this->getJson("/api/v1/invoices/{$invoiceId}/urls?copy_type={$slug}")
                 ->assertStatus(200)
                 ->assertJsonPath('data.copy_type', $slug)
                 ->assertJsonPath('data.copy_label', $expectedLabel);
 
             $viewUrl = $urlsRes->json('data.view_url');
-            $downloadUrl = $urlsRes->json('data.download_url');
             $printUrl = $urlsRes->json('data.print_url');
 
             // 1. View HTML URL (unauthenticated browser tab using HMAC signature)
@@ -326,10 +335,13 @@ class InvoiceCopyTypeAndPdfTest extends TestCase
             $this->assertStringContainsString('window.print()', $printHtml);
             $this->assertStringContainsString($expectedLabel, $printHtml);
 
-            // 3. Download PDF URL
-            $pdfRes = $this->get($downloadUrl)->assertStatus(200);
+            // 3. Download PDF from storage-backed signed download_url
+            $pdfRes = $this->get($generatedDownloadUrl)->assertStatus(200);
             $this->assertStringContainsString('application/pdf', (string) $pdfRes->headers->get('content-type'));
-            $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
+            $pdfBytes = $pdfRes->baseResponse instanceof \Symfony\Component\HttpFoundation\BinaryFileResponse
+                ? file_get_contents($pdfRes->baseResponse->getFile()->getPathname())
+                : $pdfRes->getContent();
+            $this->assertStringStartsWith('%PDF-', (string) $pdfBytes);
 
             Sanctum::actingAs($this->user);
         }

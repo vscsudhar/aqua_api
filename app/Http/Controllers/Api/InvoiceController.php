@@ -404,9 +404,41 @@ class InvoiceController extends Controller
     }
 
     /**
+     * Generate and store invoice PDF and return a temporary signed download URL.
+     */
+    public function requestDownloadUrl(Request $request, int $id): JsonResponse
+    {
+        $invoice = Invoice::findOrFail($id);
+
+        if ($this->isInvoiceCompanyExpired($invoice)) {
+            return response()->json([
+                'success' => false,
+                'status' => 'error',
+                'message' => 'Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.',
+            ], 403);
+        }
+
+        $copyType = $request->query('copy_type');
+        $result = $this->billingService->generateAndStoreInvoicePdf($invoice, $copyType);
+
+        return response()->json([
+            'success' => true,
+            'status' => 'success',
+            'message' => 'Invoice PDF generated successfully',
+            'data' => [
+                'download_url' => $result['download_url'],
+                'copy_type' => $result['copy_type'],
+                'file_type' => $result['file_type'],
+                'filename' => $result['filename'],
+                'expires_at' => $result['expires_at'],
+            ],
+        ]);
+    }
+
+    /**
      * Download or stream PDF invoice.
      */
-    public function downloadPdf(Request $request, int $id): Response
+    public function downloadPdf(Request $request, int $id)
     {
         $invoice = $request->hasValidSignature()
             ? Invoice::withoutGlobalScopes()->findOrFail($id)
@@ -419,6 +451,20 @@ class InvoiceController extends Controller
         }
 
         $copyType = $request->query('copy_type');
+        $fileParam = $request->query('file');
+
+        // Serve stored PDF from private local storage when requested via signed download URL
+        if ($request->hasValidSignature() && is_string($fileParam) && preg_match('/^invoice_'.$invoice->id.'_[a-z]+_[a-f0-9]+\.pdf$/', $fileParam)) {
+            $storagePath = "temp_invoices/{$fileParam}";
+            if (\Illuminate\Support\Facades\Storage::disk('local')->exists($storagePath)) {
+                $fullPath = \Illuminate\Support\Facades\Storage::disk('local')->path($storagePath);
+                $safeNo = preg_replace('/[\\\\\/:*?"<>|]/', '_', $invoice->invoice_no ?? (string) $invoice->id);
+                return response()->download($fullPath, "Invoice-{$safeNo}.pdf", [
+                    'Content-Type' => 'application/pdf',
+                ]);
+            }
+        }
+
         $pdf = $this->billingService->renderInvoicePdf($invoice, $copyType);
 
         return $pdf->download("Invoice-{$invoice->invoice_no}.pdf");
