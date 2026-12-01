@@ -355,11 +355,62 @@ class InvoiceController extends Controller
     }
 
     /**
+     * Issue temporary signed URLs for View HTML, Download PDF, and A4 Print.
+     */
+    public function urls(Request $request, int $id): JsonResponse
+    {
+        $invoice = Invoice::findOrFail($id);
+
+        if ($this->isInvoiceCompanyExpired($invoice)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.',
+            ], 403);
+        }
+
+        $copySlug = Invoice::normalizeCopyTypeSlug($request->query('copy_type') ?: $invoice->copy_type);
+        $expiresAt = now()->addMinutes(30);
+
+        $viewUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.view',
+            $expiresAt,
+            ['id' => $invoice->id, 'copy_type' => $copySlug]
+        );
+        $downloadUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.download',
+            $expiresAt,
+            ['id' => $invoice->id, 'copy_type' => $copySlug]
+        );
+        $printUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.print',
+            $expiresAt,
+            ['id' => $invoice->id, 'copy_type' => $copySlug, 'print' => 1]
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Invoice URLs generated successfully.',
+            'data' => [
+                'invoice_id' => $invoice->id,
+                'invoice_no' => $invoice->invoice_no,
+                'copy_type' => $copySlug,
+                'copy_label' => $invoice->resolveCopyTypeLabel($copySlug),
+                'view_url' => $viewUrl,
+                'download_url' => $downloadUrl,
+                'print_url' => $printUrl,
+                'expires_at' => $expiresAt->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
      * Download or stream PDF invoice.
      */
     public function downloadPdf(Request $request, int $id): Response
     {
-        $invoice = Invoice::findOrFail($id);
+        $invoice = $request->hasValidSignature()
+            ? Invoice::withoutGlobalScopes()->findOrFail($id)
+            : Invoice::findOrFail($id);
 
         if ($this->isInvoiceCompanyExpired($invoice)) {
             return response()->make('Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.', 403, [
@@ -397,7 +448,11 @@ class InvoiceController extends Controller
      */
     public function showHtml(Request $request, int $id)
     {
-        $invoice = Invoice::with(['company', 'dealer', 'supply', 'items.product', 'payments'])->findOrFail($id);
+        $query = $request->hasValidSignature()
+            ? Invoice::withoutGlobalScopes()
+            : Invoice::query();
+
+        $invoice = $query->with(['company', 'dealer', 'supply', 'items.product', 'payments'])->findOrFail($id);
 
         if ($this->isInvoiceCompanyExpired($invoice)) {
             $expiredHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Subscription Expired</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f8fafc;color:#1e293b;text-align:center;padding:20px;box-sizing:border-box}.card{background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:36px 28px;max-width:460px;box-shadow:0 10px 25px -5px rgba(0,0,0,0.08)}.icon{font-size:36px;margin-bottom:12px}h2{font-size:20px;font-weight:700;color:#0f172a;margin:0 0 10px}p{font-size:14px;line-height:1.6;color:#64748b;margin:0}</style></head><body><div class="card"><div class="icon">⚠️</div><h2>Subscription Expired</h2><p>Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.</p></div></body></html>';

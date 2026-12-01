@@ -97,8 +97,21 @@ Route::prefix('v1')->group(function () {
     // Public Company Logo Endpoints (CORS-enabled for Web Image rendering)
     Route::get('/public/company-logo/{companyId}', [CompanySettingController::class, 'streamPublicLogo']);
     Route::get('/public/logo-file/{filename}', [CompanySettingController::class, 'streamLogoFile']);
-    Route::get('/public/invoices/{id}/html', [InvoiceController::class, 'showHtml']);
-    Route::get('/public/invoices/{id}/pdf', [InvoiceController::class, 'downloadPdf']);
+    Route::get('/public/invoices/{id}/html', [InvoiceController::class, 'showHtml'])
+        ->middleware('signed');
+    Route::get('/public/invoices/{id}/pdf', [InvoiceController::class, 'downloadPdf'])
+        ->middleware('signed');
+
+    // Signed Invoice View / Download / A4 Print URLs (HMAC-signed + expiring)
+    Route::get('/invoices/signed/{id}/view', [InvoiceController::class, 'showHtml'])
+        ->name('invoices.signed.view')
+        ->middleware('signed');
+    Route::get('/invoices/signed/{id}/download', [InvoiceController::class, 'downloadPdf'])
+        ->name('invoices.signed.download')
+        ->middleware('signed');
+    Route::get('/invoices/signed/{id}/print', [InvoiceController::class, 'showHtml'])
+        ->name('invoices.signed.print')
+        ->middleware('signed');
 
     // Signed HTML print routes for Public Sales statements (HMAC-signed + expiring)
     Route::get('/public-sales/parties/{partyId}/statement/html', [\App\Http\Controllers\Api\PublicSalesController::class, 'showMonthlyStatementHtml'])
@@ -163,11 +176,11 @@ Route::prefix('v1')->group(function () {
             Route::post('/{id}/cancel', [InvoiceController::class, 'cancel']);
             Route::post('/{id}/credit-note', [InvoiceController::class, 'creditNote']);
             Route::post('/{id}/payments', [InvoiceController::class, 'recordPayment']);
+            Route::get('/{id}/urls', [InvoiceController::class, 'urls']);
             Route::get('/{id}/pdf', [InvoiceController::class, 'downloadPdf']);
+            Route::get('/{id}/download', [InvoiceController::class, 'downloadPdf']);
             Route::get('/{id}/print', [InvoiceController::class, 'printPdf']);
             Route::get('/{id}/html', [InvoiceController::class, 'showHtml']);
-            Route::get('/{id}/view', [InvoiceController::class, 'showHtml']);
-            Route::get('/{id}/view', [InvoiceController::class, 'showHtml']);
             Route::get('/{id}/view', [InvoiceController::class, 'showHtml']);
         });
         Route::apiResource('invoices', InvoiceController::class);

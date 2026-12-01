@@ -858,7 +858,8 @@ class BillingService
 
         // Cache key includes the live payment sum, copy type, and updated_at timestamp so the HTML is
         // regenerated whenever the invoice, its payments, or copy type change.
-        $cacheKey = "invoice_html_view_v2_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}_{$copyHash}";
+        $printSuffix = request()->boolean('print') ? 'print' : 'view';
+        $cacheKey = "invoice_html_view_v2_{$invoice->id}_{$invoice->updated_at?->timestamp}_{$livePaySum}_{$copyHash}_{$printSuffix}";
 
         return Cache::remember($cacheKey, 3600, function () use ($invoice, $settings, $logoUrl, $livePaySum, $resolvedCopyType) {
             // Use the live sum for display so the rendered HTML is always accurate.

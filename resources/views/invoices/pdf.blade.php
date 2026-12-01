@@ -387,7 +387,15 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px;"><path d="M6 9V2h12v7"></path><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                 Print / Save PDF
             </button>
-            <a href="/invoices/{{ $invoice->id ?? '' }}/pdf" target="_blank" class="btn btn-secondary">
+            @php
+                $toolbarCopySlug = \App\Models\Invoice::normalizeCopyTypeSlug($copyType ?? $invoice->copy_type);
+                $signedPdfDownloadUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                    'invoices.signed.download',
+                    now()->addMinutes(30),
+                    ['id' => $invoice->id, 'copy_type' => $toolbarCopySlug]
+                );
+            @endphp
+            <a href="{{ $signedPdfDownloadUrl }}" target="_blank" class="btn btn-secondary">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Download PDF
             </a>
@@ -924,5 +932,14 @@
 
     </div>
     @endforeach
+    @if(!empty($isHtmlView) && request()->boolean('print'))
+    <script>
+        window.addEventListener('load', function () {
+            setTimeout(function () {
+                window.print();
+            }, 250);
+        });
+    </script>
+    @endif
 </body>
 </html>

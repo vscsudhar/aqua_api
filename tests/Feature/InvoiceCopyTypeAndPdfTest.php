@@ -248,4 +248,90 @@ class InvoiceCopyTypeAndPdfTest extends TestCase
         $this->assertStringContainsString('color: #003366; text-transform: uppercase; margin-bottom: 1pt;">Declaration / Disclaimer:', $content);
         $this->assertStringContainsString('color: #003366; padding: 2.5pt 0;">Grand Total', $content);
     }
+
+    public function test_signed_invoice_urls_view_download_a4_print_and_security(): void
+    {
+        Sanctum::actingAs($this->user);
+        $res = $this->postJson('/api/v1/invoices', [
+            'customer_type' => 'dealer',
+            'dealer_id' => $this->dealer->id,
+            'customer_name' => $this->dealer->name,
+            'invoice_type' => 'with_gst',
+            'copy_type' => 'original',
+            'invoice_date' => '2026-12-01',
+            'items' => [
+                [
+                    'product_id' => $this->product->id,
+                    'item_description' => '20L Mineral Water',
+                    'quantity' => 2,
+                    'unit' => 'Can',
+                    'unit_price' => 500.00,
+                    'cgst_rate' => 9,
+                    'sgst_rate' => 9,
+                ],
+            ],
+        ])->assertStatus(201);
+
+        $invoiceId = $res->json('data.id');
+
+        // Unsigned predictable URLs must be rejected (403)
+        $this->get("/invoices/{$invoiceId}")->assertStatus(403);
+        $this->get("/api/v1/public/invoices/{$invoiceId}/html")->assertStatus(403);
+        $this->get("/api/v1/invoices/signed/{$invoiceId}/view")->assertStatus(403);
+
+        // Another company cannot obtain signed URLs for this invoice
+        $otherCompany = Company::create([
+            'name' => 'Other Co',
+            'company_code' => 'OTH-CO',
+            'status' => 'active',
+        ]);
+        $otherUser = User::factory()->create([
+            'company_id' => $otherCompany->id,
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+        Sanctum::actingAs($otherUser);
+        $this->getJson("/api/v1/invoices/{$invoiceId}/urls?copy_type=original")->assertStatus(404);
+
+        // Original company retrieves signed URLs for Original, Duplicate, Triplicate
+        Sanctum::actingAs($this->user);
+
+        foreach ([
+            'original' => 'ORIGINAL FOR BUYER',
+            'duplicate' => 'DUPLICATE FOR TRANSPORTER',
+            'triplicate' => 'TRIPLICATE FOR SUPPLIER',
+        ] as $slug => $expectedLabel) {
+            $urlsRes = $this->getJson("/api/v1/invoices/{$invoiceId}/urls?copy_type={$slug}")
+                ->assertStatus(200)
+                ->assertJsonPath('data.copy_type', $slug)
+                ->assertJsonPath('data.copy_label', $expectedLabel);
+
+            $viewUrl = $urlsRes->json('data.view_url');
+            $downloadUrl = $urlsRes->json('data.download_url');
+            $printUrl = $urlsRes->json('data.print_url');
+
+            // 1. View HTML URL (unauthenticated browser tab using HMAC signature)
+            auth()->forgetGuards();
+            $viewRes = $this->get($viewUrl)->assertStatus(200);
+            $html = $viewRes->getContent();
+            $this->assertStringContainsString($expectedLabel, $html);
+            $this->assertStringContainsString('20L Mineral Water', $html);
+            $this->assertStringContainsString('Rupees One Thousand One Hundred Eighty Only', $html);
+
+            // 2. Print URL (A4 CSS + auto-print script)
+            $printRes = $this->get($printUrl)->assertStatus(200);
+            $printHtml = $printRes->getContent();
+            $this->assertStringContainsString('size: A4 portrait', $printHtml);
+            $this->assertStringContainsString('@media print', $printHtml);
+            $this->assertStringContainsString('window.print()', $printHtml);
+            $this->assertStringContainsString($expectedLabel, $printHtml);
+
+            // 3. Download PDF URL
+            $pdfRes = $this->get($downloadUrl)->assertStatus(200);
+            $this->assertStringContainsString('application/pdf', (string) $pdfRes->headers->get('content-type'));
+            $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
+
+            Sanctum::actingAs($this->user);
+        }
+    }
 }

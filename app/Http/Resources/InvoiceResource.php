@@ -73,9 +73,21 @@ class InvoiceResource extends JsonResource
                 'gstin' => $this->dealer->gstin,
             ]),
             'created_by' => $this->creator?->name,
-            'html_url' => url("invoices/{$this->id}"),
-            'pdf_url' => url("invoices/{$this->id}/pdf"),
-            'print_url' => url("invoices/{$this->id}/print"),
+            'html_url' => \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'invoices.signed.view',
+                now()->addMinutes(30),
+                ['id' => $this->id, 'copy_type' => \App\Models\Invoice::normalizeCopyTypeSlug($this->copy_type)]
+            ),
+            'pdf_url' => \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'invoices.signed.download',
+                now()->addMinutes(30),
+                ['id' => $this->id, 'copy_type' => \App\Models\Invoice::normalizeCopyTypeSlug($this->copy_type)]
+            ),
+            'print_url' => \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'invoices.signed.print',
+                now()->addMinutes(30),
+                ['id' => $this->id, 'copy_type' => \App\Models\Invoice::normalizeCopyTypeSlug($this->copy_type), 'print' => 1]
+            ),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
