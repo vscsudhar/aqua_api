@@ -231,6 +231,32 @@ class DailyCollectionController extends Controller
     }
 
     /**
+     * Confirm and route an extra collected amount for a payment into the selected ledger.
+     */
+    public function confirmExtraAdjustment(Request $request, int $id): JsonResponse
+    {
+        $payment = DealerPayment::findOrFail($id);
+
+        $validated = $request->validate([
+            'extra_amount_category' => ['required', 'string', 'in:filling,refill,bottle,others'],
+            'bottle_product_id' => ['nullable', 'exists:products,id'],
+        ]);
+
+        $updated = $this->collectionService->confirmExtraAdjustment(
+            $payment,
+            $validated['extra_amount_category'],
+            isset($validated['bottle_product_id']) ? (int) $validated['bottle_product_id'] : null,
+            $request->user()
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Extra amount adjustment confirmed and synchronized.',
+            'data' => new DealerPaymentResource($updated),
+        ]);
+    }
+
+    /**
      * Show single payment details.
      */
     public function paymentsShow(int $id): JsonResponse

@@ -228,6 +228,7 @@ Route::prefix('v1')->group(function () {
         Route::prefix('payments')->group(function () {
             Route::get('/', [DailyCollectionController::class, 'paymentsIndex']);
             Route::post('/', [DailyCollectionController::class, 'paymentsStore']);
+            Route::post('/{id}/confirm-extra-adjustment', [DailyCollectionController::class, 'confirmExtraAdjustment']);
             Route::get('/{id}', [DailyCollectionController::class, 'paymentsShow']);
             Route::put('/{id}', [DailyCollectionController::class, 'paymentsUpdate']);
             Route::delete('/{id}', [DailyCollectionController::class, 'paymentsDestroy']);

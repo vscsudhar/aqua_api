@@ -9,6 +9,14 @@ class DealerSupplyResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $completedPayments = $this->relationLoaded('payments')
+            ? $this->payments->where('status', 'completed')
+            : $this->payments()->where('status', 'completed')->get();
+
+        $collectedAmount = (float) $completedPayments->sum('amount');
+        $extraAmount = (float) $completedPayments->sum('extra_amount');
+        $extraPayment = $completedPayments->first(fn ($p) => (float) ($p->extra_amount ?? 0) > 0);
+
         return [
             'id' => $this->id,
             'supply_no' => $this->supply_no,
@@ -24,6 +32,10 @@ class DealerSupplyResource extends JsonResource
             'adjustment_amount' => (float) $this->adjustment_amount,
             'total_amount' => (float) $this->total_amount,
             'paid_amount' => (float) $this->paid_amount,
+            'collected_amount' => round($collectedAmount > 0 ? $collectedAmount : (float) $this->paid_amount, 2),
+            'extra_amount' => round($extraAmount, 2),
+            'extra_amount_category' => $extraPayment?->extra_amount_category,
+            'ledger_adjustment_status' => $extraPayment?->ledger_adjustment_status ?? ($extraAmount > 0 ? 'pending' : 'none'),
             'outstanding_amount' => (float) $this->outstanding_amount,
             'payment_status' => $this->payment_status,
             'status' => $this->status,

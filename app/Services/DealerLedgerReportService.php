@@ -97,18 +97,29 @@ class DealerLedgerReportService
      */
     public function getFillingPaymentAmount(DealerPayment $payment): float
     {
-        if (isset($payment->include_in_ledger_amount) && ! $payment->include_in_ledger_amount) {
-            return 0.0;
-        }
-
         $amt = (float) $payment->amount;
         if ($amt <= 0.0001) {
             return 0.0;
         }
 
-        // Check notes/remarks for explicit bottle allocation
+        $extraAmt = round(max(0.0, (float) ($payment->extra_amount ?? 0.0)), 2);
+        $extraCategory = $payment->extra_amount_category;
+        $adjStatus = $payment->ledger_adjustment_status ?? 'none';
+
+        // Extra amount routed to filling (only when confirmed/added)
+        $extraFillingAmt = ($extraAmt > 0.0001 && $extraCategory === 'filling' && $adjStatus === 'added')
+            ? $extraAmt
+            : 0.0;
+
+        $baseAmt = round(max(0.0, $amt - $extraAmt), 2);
+
+        if (isset($payment->include_in_ledger_amount) && ! $payment->include_in_ledger_amount && $extraFillingAmt <= 0.0001) {
+            return 0.0;
+        }
+
+        // Check notes/remarks for explicit bottle allocation when no extra_amount_category is set
         $text = strtolower(trim(($payment->notes ?? '') . ' ' . ($payment->remarks ?? '')));
-        if (strpos($text, 'bottle') !== false && strpos($text, 'refill') === false) {
+        if ($extraCategory === null && strpos($text, 'bottle') !== false && strpos($text, 'refill') === false) {
             return 0.0;
         }
 
@@ -133,21 +144,24 @@ class DealerLedgerReportService
                 }
             }
 
-            // If the supply contains NO refill items at all, payment is purely for bottles
+            // If the supply contains NO refill items at all, base payment is purely for bottles
             if ($supplyRefillTotal <= 0.001) {
-                return 0.0;
+                return $extraFillingAmt;
             }
 
-            // If the supply contains only refill items, entire payment pays towards refill
-            if ($supplyBottleTotal <= 0.001) {
-                return min($amt, (float) $supply->total_amount);
-            }
+            // Base payment pays towards refill up to supplyRefillTotal, plus any extra filling adjustment
+            $baseFilling = ($supplyBottleTotal <= 0.001)
+                ? min($baseAmt, (float) $supply->total_amount)
+                : min($baseAmt, $supplyRefillTotal);
 
-            // If the supply contains both refill and bottle items, cap at refill amount
-            return min($amt, $supplyRefillTotal);
+            return round($baseFilling + $extraFillingAmt, 2);
         }
 
-        return $amt;
+        if (isset($payment->include_in_ledger_amount) && ! $payment->include_in_ledger_amount) {
+            return $extraFillingAmt;
+        }
+
+        return round($baseAmt + $extraFillingAmt, 2);
     }
 
     /**

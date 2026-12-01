@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BottleOtherEntry;
 use App\Models\Dealer;
 use App\Models\DealerPayment;
 use App\Models\DealerPaymentDetail;
@@ -221,6 +222,20 @@ class DailyCollectionService
                     $includeInLedger = filter_var($data['include_in_ledger_amount'], FILTER_VALIDATE_BOOLEAN);
                 }
 
+                $extraAmount = isset($data['extra_amount'])
+                    ? round(max(0.0, (float) $data['extra_amount']), 2)
+                    : round(max(0.0, $payAmount - $totalAmount), 2);
+                $extraCategory = $extraAmount > 0.0001
+                    ? ($this->normalizeExtraCategory($data['extra_amount_category'] ?? null) ?? ($includeInLedger ? 'filling' : 'others'))
+                    : null;
+                $confirmExtra = ! array_key_exists('confirm_extra_adjustment', $data)
+                    || filter_var($data['confirm_extra_adjustment'], FILTER_VALIDATE_BOOLEAN);
+
+                // If supply has filling amount and extra amount is routed elsewhere, keep base filling in Dealer Ledger
+                if ($extraAmount > 0.0001 && $totalAmount > 0.0001 && ! $includeInLedger) {
+                    $includeInLedger = true;
+                }
+
                 $payIdempotencyKey = isset($data['idempotency_key']) ? $data['idempotency_key'].'-PAY' : null;
                 if ($payIdempotencyKey && $this->hasTableColumn('dealer_payments', 'idempotency_key')) {
                     if (DealerPayment::withoutGlobalScopes()->withTrashed()->where('idempotency_key', $payIdempotencyKey)->exists()) {
@@ -264,6 +279,9 @@ class DailyCollectionService
                     'remarks' => $data['payment_notes'] ?? null,
                     'notes' => $data['payment_notes'] ?? null,
                     'include_in_ledger_amount' => $includeInLedger,
+                    'extra_amount' => $extraAmount,
+                    'extra_amount_category' => $extraCategory,
+                    'ledger_adjustment_status' => $extraAmount > 0.0001 ? 'pending' : 'none',
                     'collected_by' => $user?->id,
                     'created_by' => $user?->id,
                 ]));
@@ -290,8 +308,17 @@ class DailyCollectionService
                     ]);
                 }
 
-                // Synchronize payment credit ledger entry
-                $payment->syncLedgerEntry($user?->id);
+                // Synchronize payment credit ledger entry and route extra amount if confirmed
+                if ($extraAmount > 0.0001 && $confirmExtra && $extraCategory !== null) {
+                    $this->routeExtraAmountOnPayment(
+                        $payment,
+                        $extraCategory,
+                        isset($data['bottle_product_id']) ? (int) $data['bottle_product_id'] : null,
+                        $user
+                    );
+                } else {
+                    $payment->syncLedgerEntry($user?->id);
+                }
 
                 // Update supply paid amount (capped at supply's total amount)
                 $supplyPaid = min($totalAmount, $payAmount);
@@ -440,6 +467,10 @@ class DailyCollectionService
             // 3. Delete linked payments and their ledger entries
             foreach ($supply->payments as $payment) {
                 $payment->ledgerEntry()?->delete();
+                $payment->extraLedgerEntry()?->delete();
+                if (! empty($payment->bottle_other_entry_id)) {
+                    BottleOtherEntry::where('id', $payment->bottle_other_entry_id)->delete();
+                }
                 $payment->delete();
             }
 
@@ -528,6 +559,26 @@ class DailyCollectionService
                 $includeInLedger = filter_var($data['include_in_ledger_amount'], FILTER_VALIDATE_BOOLEAN);
             }
 
+            $extraAmount = 0.0;
+            if (isset($data['extra_amount'])) {
+                $extraAmount = round(max(0.0, (float) $data['extra_amount']), 2);
+            } elseif (! empty($data['dealer_supply_id'])) {
+                $linkedSupply = DealerSupply::find($data['dealer_supply_id']);
+                if ($linkedSupply) {
+                    $extraAmount = round(max(0.0, $amount - (float) $linkedSupply->outstanding_amount), 2);
+                }
+            }
+
+            $extraCategory = $extraAmount > 0.0001
+                ? ($this->normalizeExtraCategory($data['extra_amount_category'] ?? null) ?? ($includeInLedger ? 'filling' : 'others'))
+                : null;
+            $confirmExtra = ! array_key_exists('confirm_extra_adjustment', $data)
+                || filter_var($data['confirm_extra_adjustment'], FILTER_VALIDATE_BOOLEAN);
+
+            if ($extraAmount > 0.0001 && ! empty($data['dealer_supply_id']) && ! $includeInLedger) {
+                $includeInLedger = true;
+            }
+
             $paymentMethod = !empty($data['payment_splits']) ? 'split' : ($data['payment_method'] ?? 'cash');
             $paymentMode = $paymentMethod;
 
@@ -539,6 +590,9 @@ class DailyCollectionService
                 'dealer_supply_id' => $data['dealer_supply_id'] ?? null,
                 'payment_date' => $paymentDate,
                 'amount' => $amount,
+                'extra_amount' => $extraAmount,
+                'extra_amount_category' => $extraCategory,
+                'ledger_adjustment_status' => $extraAmount > 0.0001 ? 'pending' : 'none',
                 'payment_method' => $paymentMethod,
                 'payment_mode' => $paymentMode,
                 'reference_no' => $data['reference_no'] ?? null,
@@ -580,8 +634,17 @@ class DailyCollectionService
                 }
             }
 
-            // Sync ledger immediately
-            $payment->syncLedgerEntry($user?->id);
+            // Sync ledger immediately and route extra amount if confirmed
+            if ($extraAmount > 0.0001 && $confirmExtra && $extraCategory !== null) {
+                $this->routeExtraAmountOnPayment(
+                    $payment,
+                    $extraCategory,
+                    isset($data['bottle_product_id']) ? (int) $data['bottle_product_id'] : null,
+                    $user
+                );
+            } else {
+                $payment->syncLedgerEntry($user?->id);
+            }
 
             return $payment->load(['dealer', 'supply', 'details']);
         });
@@ -716,8 +779,12 @@ class DailyCollectionService
             // Delete linked details
             $payment->details()->delete();
 
-            // Delete ledger entry
+            // Delete ledger entries & linked bottle entry
             $payment->ledgerEntry()?->delete();
+            $payment->extraLedgerEntry()?->delete();
+            if (! empty($payment->bottle_other_entry_id)) {
+                BottleOtherEntry::where('id', $payment->bottle_other_entry_id)->delete();
+            }
 
             $supplyId = $payment->dealer_supply_id;
 
@@ -943,5 +1010,137 @@ class DailyCollectionService
         }
 
         return $mapped;
+    }
+
+    public function normalizeExtraCategory(?string $category): ?string
+    {
+        if (! $category) {
+            return null;
+        }
+        $c = strtolower(trim($category));
+        if (in_array($c, ['filling', 'refill'], true)) {
+            return 'filling';
+        }
+        if ($c === 'bottle') {
+            return 'bottle';
+        }
+        if ($c === 'others') {
+            return 'others';
+        }
+
+        return null;
+    }
+
+    /**
+     * Confirm and route an extra collected amount idempotently inside a DB transaction.
+     */
+    public function confirmExtraAdjustment(
+        DealerPayment $payment,
+        string $category,
+        ?int $bottleProductId = null,
+        ?User $user = null
+    ): DealerPayment {
+        $normalized = $this->normalizeExtraCategory($category);
+        if (! $normalized) {
+            throw ValidationException::withMessages([
+                'extra_amount_category' => ['Invalid extra amount category. Must be filling, bottle, or others.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($payment, $normalized, $bottleProductId, $user) {
+            $locked = DealerPayment::where('id', $payment->id)->lockForUpdate()->firstOrFail();
+
+            if ((float) ($locked->extra_amount ?? 0) <= 0.0001) {
+                throw ValidationException::withMessages([
+                    'extra_amount' => ['This payment has no extra amount to adjust.'],
+                ]);
+            }
+
+            // Idempotency guard: prevent duplicate ledger adjustments
+            if (($locked->ledger_adjustment_status ?? 'none') === 'added') {
+                return $locked->load(['dealer', 'supply', 'details']);
+            }
+
+            return $this->routeExtraAmountOnPayment($locked, $normalized, $bottleProductId, $user)
+                ->load(['dealer', 'supply', 'details']);
+        });
+    }
+
+    /**
+     * Route the extra collected amount to the selected ledger destination:
+     * - filling: Dealer Ledger credit (extra_filling_adjustment) + P1/P2 filling payments
+     * - bottle: Bottle Ledger credit (BottleOtherEntry) without Dealer Ledger entry
+     * - others: Daily Collection Outstanding reduction only (no Dealer or Bottle Ledger entry)
+     */
+    protected function routeExtraAmountOnPayment(
+        DealerPayment $payment,
+        string $category,
+        ?int $bottleProductId = null,
+        ?User $user = null
+    ): DealerPayment {
+        $extraAmount = round(max(0.0, (float) ($payment->extra_amount ?? 0.0)), 2);
+        if ($extraAmount <= 0.0001) {
+            $payment->ledger_adjustment_status = 'none';
+            $payment->save();
+            $payment->syncLedgerEntry($user?->id);
+
+            return $payment;
+        }
+
+        $payment->extra_amount_category = $category;
+        $payment->ledger_adjustment_status = 'added';
+
+        if ($category === 'bottle' && empty($payment->bottle_other_entry_id)) {
+            $companyId = (int) ($payment->company_id ?? $user?->company_id ?? Auth::user()?->company_id);
+            $bottleService = app(BottleLedgerService::class);
+
+            // Check if linked supply already has a bottle item added for this transaction
+            $hasBottleSupplyItem = false;
+            if ($payment->dealer_supply_id) {
+                $supply = DealerSupply::with('items.product')->find($payment->dealer_supply_id);
+                if ($supply) {
+                    foreach ($supply->items as $it) {
+                        $prod = $it->product;
+                        if ($prod && ! $prod->isRefill()) {
+                            $hasBottleSupplyItem = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (! $hasBottleSupplyItem) {
+                $bottleProduct = null;
+                if ($bottleProductId) {
+                    $bottleProduct = Product::where('company_id', $companyId)->find($bottleProductId);
+                }
+                if (! $bottleProduct) {
+                    $bottleProduct = $bottleService->getCompanyBottleProducts($companyId)->first();
+                }
+
+                if ($bottleProduct) {
+                    $entryDate = $payment->payment_date
+                        ? $payment->payment_date->toDateString()
+                        : Carbon::today('Asia/Kolkata')->toDateString();
+
+                    $otherEntry = BottleOtherEntry::create([
+                        'company_id' => $companyId,
+                        'entry_date' => $entryDate,
+                        'product_id' => $bottleProduct->id,
+                        'quantity' => 1,
+                        'amount' => $extraAmount,
+                        'total_amount' => $extraAmount,
+                        'notes' => "Extra Bottle Amount ({$payment->payment_no})",
+                        'created_by' => $user?->id ?? $payment->created_by,
+                    ]);
+                    $payment->bottle_other_entry_id = $otherEntry->id;
+                }
+            }
+        }
+
+        $payment->save();
+        $payment->syncLedgerEntry($user?->id);
+
+        return $payment;
     }
 }

@@ -35,6 +35,10 @@ class DealerPayment extends Model
         'created_by',
         'updated_by',
         'include_in_ledger_amount',
+        'extra_amount',
+        'extra_amount_category',
+        'ledger_adjustment_status',
+        'bottle_other_entry_id',
     ];
 
     protected function casts(): array
@@ -42,6 +46,7 @@ class DealerPayment extends Model
         return [
             'payment_date' => 'date',
             'amount' => 'decimal:2',
+            'extra_amount' => 'decimal:2',
             'include_in_ledger_amount' => 'boolean',
         ];
     }
@@ -89,6 +94,12 @@ class DealerPayment extends Model
             ->where('entry_type', 'payment');
     }
 
+    public function extraLedgerEntry(): HasOne
+    {
+        return $this->hasOne(DealerLedgerEntry::class, 'reference_id')
+            ->where('entry_type', 'adjustment');
+    }
+
     /**
      * Synchronizes this collection into the ledger immediately.
      */
@@ -96,12 +107,15 @@ class DealerPayment extends Model
     {
         if ($this->status !== 'completed') {
             $this->ledgerEntry()?->delete();
+            $this->extraLedgerEntry()?->delete();
 
             return null;
         }
 
         $entryDate = $this->payment_date ? $this->payment_date->toDateString() : Carbon::today('Asia/Kolkata')->toDateString();
-        $amount = (float) $this->amount;
+        $totalAmount = (float) $this->amount;
+        $extraAmount = round(max(0.0, (float) ($this->extra_amount ?? 0.0)), 2);
+        $baseAmount = round(max(0.0, $totalAmount - $extraAmount), 2);
         $dealer = $this->dealer;
         $method = $this->isSplit() ? 'SPLIT' : strtoupper($this->payment_method ?? 'CASH');
 
@@ -110,14 +124,51 @@ class DealerPayment extends Model
             $narration .= " from {$dealer->name}";
         }
 
+        // Sync extra filling adjustment entry (only when extra_amount > 0 and category is 'filling' and status is 'added')
+        $extraEntry = $this->extraLedgerEntry()->first();
+        if ($extraAmount > 0.0001 && ($this->extra_amount_category ?? null) === 'filling' && ($this->ledger_adjustment_status ?? 'none') === 'added') {
+            $extraNarration = "Extra Filling Adjustment: {$this->payment_no}".($dealer ? " from {$dealer->name}" : '');
+            if ($extraEntry) {
+                $extraEntry->update([
+                    'entry_date' => $entryDate,
+                    'reference_no' => $this->payment_no,
+                    'debit' => 0.00,
+                    'credit' => $extraAmount,
+                    'narration' => $extraNarration,
+                ]);
+            } else {
+                DealerLedgerEntry::create([
+                    'company_id' => $this->company_id,
+                    'dealer_id' => $this->dealer_id,
+                    'entry_date' => $entryDate,
+                    'entry_type' => 'adjustment',
+                    'reference_id' => $this->id,
+                    'reference_no' => $this->payment_no,
+                    'debit' => 0.00,
+                    'credit' => $extraAmount,
+                    'narration' => $extraNarration,
+                    'created_by' => $userId ?? $this->created_by,
+                ]);
+            }
+        } elseif ($extraEntry) {
+            $extraEntry->delete();
+        }
+
         $entry = $this->ledgerEntry()->first();
+        if ($baseAmount <= 0.0001) {
+            if ($entry) {
+                $entry->delete();
+            }
+
+            return null;
+        }
 
         if ($entry) {
             $entry->update([
                 'entry_date' => $entryDate,
                 'reference_no' => $this->payment_no,
                 'debit' => 0.00,
-                'credit' => $amount,
+                'credit' => $baseAmount,
                 'narration' => $narration,
             ]);
 
@@ -125,13 +176,14 @@ class DealerPayment extends Model
         }
 
         return DealerLedgerEntry::create([
+            'company_id' => $this->company_id,
             'dealer_id' => $this->dealer_id,
             'entry_date' => $entryDate,
             'entry_type' => 'payment',
             'reference_id' => $this->id,
             'reference_no' => $this->payment_no,
             'debit' => 0.00,
-            'credit' => $amount,
+            'credit' => $baseAmount,
             'narration' => $narration,
             'created_by' => $userId ?? $this->created_by,
         ]);
