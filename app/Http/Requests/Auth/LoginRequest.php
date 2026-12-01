@@ -29,7 +29,6 @@ class LoginRequest extends FormRequest
         return [
             'login' => ['required', 'string'],
             'password' => ['required', 'string'],
-            'device_name' => ['nullable', 'string', 'max:100'],
             'remember_me' => ['nullable', 'boolean'],
         ];
     }

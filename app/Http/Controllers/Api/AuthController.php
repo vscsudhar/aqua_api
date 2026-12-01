@@ -70,8 +70,7 @@ class AuthController extends Controller
 
         $request->clearRateLimiter();
 
-        $deviceName = $request->input('device_name') ?: 'MarinaAquaApp';
-        $token = $user->createToken($deviceName)->plainTextToken;
+        $token = $user->createToken('MarinaAquaApp')->plainTextToken;
 
         return $this->successResponse([
             'token' => $token,

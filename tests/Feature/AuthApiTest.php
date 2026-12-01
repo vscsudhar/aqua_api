@@ -32,7 +32,6 @@ class AuthApiTest extends TestCase
         $response = $this->postJson('/api/v1/auth/login', [
             'login' => 'john@marinaaqua.com',
             'password' => 'Secret1234!',
-            'device_name' => 'TestDevice',
         ]);
 
         $response->assertStatus(200)
