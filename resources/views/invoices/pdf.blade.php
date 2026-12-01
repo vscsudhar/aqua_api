@@ -1,4 +1,9 @@
 @php
+    if (!empty($stylesOnly)) {
+        $isWithoutGst = false;
+        $chunks = [];
+        $totalPages = 0;
+    } else {
     if (!function_exists('formatInvoiceAmount')) {
         function formatInvoiceAmount($val) {
             $num = (float) ($val ?? 0);
@@ -53,7 +58,9 @@
         }
     }
     $totalPages = count($chunks);
+    }
 @endphp
+@if(empty($contentOnly))
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -61,7 +68,7 @@
     @if(!empty($isHtmlView))
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     @endif
-    <title>{{ $isWithoutGst ? 'Estimate' : 'Tax Invoice' }} - {{ $invoice->invoice_no }}</title>
+    <title>{{ !empty($bulkTitle) ? $bulkTitle : (($isWithoutGst ? 'Estimate' : 'Tax Invoice') . ' - ' . $invoice->invoice_no) }}</title>
     <style>
         /* Embedded Unicode fonts supporting Indian Rupee symbol (₹) */
         @font-face {
@@ -376,6 +383,8 @@
         }
     </style>
 </head>
+@endif
+@if(empty($stylesOnly) && empty($contentOnly))
 <body>
     @if(!empty($isHtmlView))
     <div class="screen-toolbar no-print">
@@ -406,12 +415,14 @@
         </div>
     </div>
     @endif
-
+@endif
+    @if(empty($stylesOnly))
     @foreach($chunks as $pageIndex => $chunk)
     @php
         $p = $pageIndex + 1;
         $isFirstPage = ($p === 1);
         $isLastPage = ($p === $totalPages);
+        $isLastOverallPage = $isLastPage && (!isset($isLastInvoiceInBulk) || $isLastInvoiceInBulk);
         $chunkCount = $chunk->count();
 
         // Dynamic filler height calculation to utilize full available A4 page height:
@@ -430,7 +441,7 @@
         }
     @endphp
 
-    <div class="page-container @if(!$isLastPage) page-break @endif" style="@if(!$isLastPage) page-break-after: always; @endif">
+    <div class="page-container @if(!$isLastOverallPage) page-break @endif" style="@if(!$isLastOverallPage) page-break-after: always; break-after: page; @endif">
         @if($invoice->status === 'cancelled')
             <div class="cancelled-watermark">CANCELLED</div>
         @elseif($invoice->status === 'draft')
@@ -932,6 +943,8 @@
 
     </div>
     @endforeach
+    @endif
+    @if(empty($contentOnly) && empty($stylesOnly))
     @if(!empty($isHtmlView) && request()->boolean('print'))
     <script>
         window.addEventListener('load', function () {
@@ -943,3 +956,4 @@
     @endif
 </body>
 </html>
+    @endif

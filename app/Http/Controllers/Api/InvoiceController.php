@@ -602,4 +602,192 @@ class InvoiceController extends Controller
             'message' => "Invoice '{$invoiceNo}' deleted successfully. The number is now released and reusable.",
         ]);
     }
+
+    /**
+     * Resolve and order authorized invoices by the requested IDs.
+     * Rejects if any requested invoice does not belong to the user's company.
+     */
+    protected function resolveOrderedAuthorizedInvoices(array $invoiceIds): \Illuminate\Support\Collection
+    {
+        $orderedIds = array_values(array_unique(array_map('intval', $invoiceIds)));
+        $found = Invoice::with(['company', 'dealer', 'supply', 'items.product', 'payments'])
+            ->whereIn('id', $orderedIds)
+            ->get()
+            ->keyBy('id');
+
+        if ($found->count() !== count($orderedIds)) {
+            abort(404, 'One or more selected invoices were not found or belong to another company.');
+        }
+
+        return collect($orderedIds)->map(fn (int $id) => $found->get($id))->filter()->values();
+    }
+
+    /**
+     * Bulk delete selected authorized invoices.
+     */
+    public function bulkDelete(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['integer'],
+        ]);
+
+        $result = $this->billingService->bulkDeleteInvoices($validated['invoice_ids'], $request->user());
+
+        return response()->json([
+            'success' => $result['deleted_count'] > 0,
+            'status' => $result['deleted_count'] > 0 ? 'success' : 'error',
+            'message' => $result['deleted_count'] > 0
+                ? "{$result['deleted_count']} invoice(s) deleted successfully."
+                : 'No authorized invoices could be deleted.',
+            'data' => $result,
+        ], $result['deleted_count'] > 0 ? 200 : 404);
+    }
+
+    /**
+     * Generate a single combined PDF for selected invoices and return a temporary signed download_url.
+     */
+    public function bulkDownload(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['integer'],
+            'copy_type' => ['nullable', 'string', 'in:original,duplicate,triplicate,Original for Buyer,Duplicate for Transporter,Triplicate for Supplier'],
+        ]);
+
+        $invoices = $this->resolveOrderedAuthorizedInvoices($validated['invoice_ids']);
+
+        if ($invoices->first() && $this->isInvoiceCompanyExpired($invoices->first())) {
+            return response()->json([
+                'success' => false,
+                'status' => 'error',
+                'message' => 'Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.',
+            ], 403);
+        }
+
+        $result = $this->billingService->generateAndStoreBulkInvoicePdf($invoices, $validated['copy_type'] ?? 'original');
+
+        return response()->json([
+            'success' => true,
+            'status' => 'success',
+            'message' => 'Bulk invoice PDF generated successfully',
+            'data' => [
+                'download_url' => $result['download_url'],
+                'file_type' => $result['file_type'],
+                'filename' => $result['filename'],
+                'invoice_count' => $result['invoice_count'],
+                'copy_type' => $result['copy_type'],
+                'expires_at' => $result['expires_at'],
+            ],
+        ]);
+    }
+
+    /**
+     * Generate a temporary signed A4 HTML print URL for selected invoices.
+     */
+    public function bulkPrint(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['integer'],
+            'copy_type' => ['nullable', 'string', 'in:original,duplicate,triplicate,Original for Buyer,Duplicate for Transporter,Triplicate for Supplier'],
+        ]);
+
+        $invoices = $this->resolveOrderedAuthorizedInvoices($validated['invoice_ids']);
+
+        if ($invoices->first() && $this->isInvoiceCompanyExpired($invoices->first())) {
+            return response()->json([
+                'success' => false,
+                'status' => 'error',
+                'message' => 'Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.',
+            ], 403);
+        }
+
+        $copySlug = Invoice::normalizeCopyTypeSlug($validated['copy_type'] ?? 'original');
+        $idsCsv = $invoices->pluck('id')->implode(',');
+        $expiresAt = now()->addMinutes(30);
+
+        $printUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.bulk-print',
+            $expiresAt,
+            [
+                'ids' => $idsCsv,
+                'copy_type' => $copySlug,
+                'print' => 1,
+                'company_id' => $invoices->first()->company_id,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'status' => 'success',
+            'message' => 'Bulk invoice print URL generated successfully',
+            'data' => [
+                'print_url' => $printUrl,
+                'invoice_count' => $invoices->count(),
+                'copy_type' => $copySlug,
+                'expires_at' => $expiresAt->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Serve stored combined bulk PDF from private local storage (signed route).
+     */
+    public function downloadBulkPdf(Request $request)
+    {
+        $fileParam = $request->query('file');
+        if (! is_string($fileParam) || ! preg_match('/^bulk_[a-z]+_[a-f0-9]+\.pdf$/', $fileParam)) {
+            abort(404, 'Bulk invoice PDF not found.');
+        }
+
+        $storagePath = "temp_invoices/{$fileParam}";
+        if (! \Illuminate\Support\Facades\Storage::disk('local')->exists($storagePath)) {
+            abort(404, 'Bulk invoice PDF has expired or does not exist.');
+        }
+
+        $fullPath = \Illuminate\Support\Facades\Storage::disk('local')->path($storagePath);
+
+        return response()->download($fullPath, 'Marina_Aqua_Invoices_Bulk.pdf', [
+            'Content-Type' => 'application/pdf',
+        ]);
+    }
+
+    /**
+     * Render combined bulk A4 HTML print view (signed route).
+     */
+    public function showBulkHtml(Request $request)
+    {
+        $idsRaw = (string) $request->query('ids', '');
+        $companyId = (int) $request->query('company_id', 0);
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $idsRaw)))));
+
+        if (empty($ids) || $companyId <= 0) {
+            abort(404, 'Invalid bulk print parameters.');
+        }
+
+        $found = Invoice::withoutGlobalScopes()
+            ->with(['company', 'dealer', 'supply', 'items.product', 'payments'])
+            ->where('company_id', $companyId)
+            ->whereIn('id', $ids)
+            ->get()
+            ->keyBy('id');
+
+        if ($found->count() !== count($ids)) {
+            abort(404, 'One or more invoices were not found.');
+        }
+
+        $ordered = collect($ids)->map(fn (int $id) => $found->get($id))->filter()->values();
+        if ($ordered->first() && $this->isInvoiceCompanyExpired($ordered->first())) {
+            return response('Your plan has expired. Please renew your subscription. Contact SS Aqua Flow.', 403)
+                ->header('Content-Type', 'text/plain; charset=UTF-8');
+        }
+
+        $copyType = $request->query('copy_type', 'original');
+        $html = $this->billingService->renderBulkInvoiceHtml($ordered, $copyType);
+
+        return response($html)
+            ->header('Content-Type', 'text/html; charset=UTF-8')
+            ->header('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
 }

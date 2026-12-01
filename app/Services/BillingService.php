@@ -881,6 +881,172 @@ class BillingService
     }
 
     /**
+     * Prepare view payloads for bulk invoice HTML/PDF rendering with cached company settings & logos.
+     */
+    public function buildBulkInvoicePayloads(\Illuminate\Support\Collection $invoices, ?string $copyType = null, bool $forPdf = true): array
+    {
+        $copySlug = Invoice::normalizeCopyTypeSlug($copyType);
+        $companyCache = [];
+        $payloads = [];
+
+        foreach ($invoices as $invoice) {
+            $invoice->loadMissing(['company', 'dealer', 'supply', 'items.product', 'payments']);
+            $companyId = $invoice->company_id ?: ($invoice->company?->id ?: 1);
+
+            if (! isset($companyCache[$companyId])) {
+                $settings = CompanySetting::withoutGlobalScopes()->where('company_id', $companyId)->first()
+                    ?? CompanySetting::getSettings($companyId);
+                $company = $invoice->company ?: Company::find($companyId);
+
+                $logoUrl = $settings->logo_url ?: $company?->logo_url;
+                if (! $logoUrl && $companyId != 1) {
+                    $defaultSettings = CompanySetting::withoutGlobalScopes()->where('company_id', 1)->first();
+                    $logoUrl = $defaultSettings?->logo_url;
+                }
+
+                $logoSrc = null;
+                $logoPath = $settings->logo_path ?: $company?->logo_path;
+                if ($logoPath && Storage::disk('public')->exists($logoPath)) {
+                    $fullLogoPath = Storage::disk('public')->path($logoPath);
+                    if (file_exists($fullLogoPath)) {
+                        $mime = @mime_content_type($fullLogoPath) ?: 'image/png';
+                        $logoSrc = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($fullLogoPath));
+                    }
+                }
+
+                $companyCache[$companyId] = [
+                    'settings' => $settings,
+                    'logoUrl' => $forPdf ? $logoSrc : ($logoUrl ?: $logoSrc),
+                ];
+            }
+
+            $resolvedCopyType = $invoice->resolveCopyTypeLabel($copySlug);
+
+            $payloads[] = [
+                'invoice' => $invoice,
+                'settings' => $companyCache[$companyId]['settings'],
+                'logoUrl' => $companyCache[$companyId]['logoUrl'],
+                'amountInWords' => $this->numberToIndianWords((float) $invoice->grand_total),
+                'copyType' => $resolvedCopyType,
+            ];
+        }
+
+        return $payloads;
+    }
+
+    /**
+     * Generate a single combined A4 PDF containing all selected invoices (each starting on a new page),
+     * save it to private temporary storage, and return a temporary signed download URL.
+     */
+    public function generateAndStoreBulkInvoicePdf(\Illuminate\Support\Collection $invoices, ?string $copyType = null): array
+    {
+        $copySlug = Invoice::normalizeCopyTypeSlug($copyType);
+
+        // Cleanup temporary invoice PDFs older than 60 minutes
+        $disk = Storage::disk('local');
+        $dir = 'temp_invoices';
+        if ($disk->exists($dir)) {
+            $cutoff = now()->subMinutes(60)->getTimestamp();
+            foreach ($disk->files($dir) as $existingFile) {
+                if ($disk->lastModified($existingFile) < $cutoff) {
+                    $disk->delete($existingFile);
+                }
+            }
+        }
+
+        $payloads = $this->buildBulkInvoicePayloads($invoices, $copySlug, true);
+
+        $pdf = Pdf::loadView('invoices.bulk', [
+            'invoicePayloads' => $payloads,
+            'isHtmlView' => false,
+            'copyLabel' => $invoices->first()?->resolveCopyTypeLabel($copySlug) ?? 'ORIGINAL FOR BUYER',
+        ])->setPaper('a4', 'portrait')
+          ->setOption([
+              'defaultMediaType' => 'print',
+              'isRemoteEnabled' => false,
+              'isHtml5ParserEnabled' => true,
+              'chroot' => [public_path(), base_path(), storage_path()],
+              'defaultFont' => 'DejaVu Sans',
+          ]);
+
+        $idsSlug = $invoices->pluck('id')->implode(',');
+        $token = substr(hash('sha256', $idsSlug.'|'.$copySlug.'|'.microtime(true)), 0, 16);
+        $storageFilename = "bulk_{$copySlug}_{$token}.pdf";
+        $storagePath = "{$dir}/{$storageFilename}";
+        $disk->put($storagePath, $pdf->output());
+
+        $expiresAt = now()->addMinutes(30);
+        $downloadUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'invoices.signed.bulk-download',
+            $expiresAt,
+            [
+                'file' => $storageFilename,
+                'copy_type' => $copySlug,
+            ]
+        );
+
+        return [
+            'download_url' => $downloadUrl,
+            'file_type' => 'application/pdf',
+            'filename' => 'Marina_Aqua_Invoices_Bulk.pdf',
+            'invoice_count' => $invoices->count(),
+            'copy_type' => $copySlug,
+            'storage_path' => $storagePath,
+            'expires_at' => $expiresAt->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Render combined A4 HTML for bulk printing.
+     */
+    public function renderBulkInvoiceHtml(\Illuminate\Support\Collection $invoices, ?string $copyType = null, ?string $bulkDownloadUrl = null): string
+    {
+        $copySlug = Invoice::normalizeCopyTypeSlug($copyType);
+        $payloads = $this->buildBulkInvoicePayloads($invoices, $copySlug, false);
+
+        return view('invoices.bulk', [
+            'invoicePayloads' => $payloads,
+            'isHtmlView' => true,
+            'copyLabel' => $invoices->first()?->resolveCopyTypeLabel($copySlug) ?? 'ORIGINAL FOR BUYER',
+            'bulkDownloadUrl' => $bulkDownloadUrl,
+        ])->render();
+    }
+
+    /**
+     * Bulk delete authorized invoices inside a database transaction, returning per-invoice results.
+     */
+    public function bulkDeleteInvoices(array $invoiceIds, ?User $user = null): array
+    {
+        $uniqueIds = array_values(array_unique(array_map('intval', $invoiceIds)));
+        $invoicesById = Invoice::whereIn('id', $uniqueIds)->get()->keyBy('id');
+
+        $deletedIds = [];
+        $failed = [];
+
+        DB::transaction(function () use ($uniqueIds, $invoicesById, $user, &$deletedIds, &$failed) {
+            foreach ($uniqueIds as $id) {
+                $invoice = $invoicesById->get($id);
+                if (! $invoice) {
+                    $failed[] = [
+                        'id' => $id,
+                        'reason' => 'Invoice not found or unauthorized.',
+                    ];
+                    continue;
+                }
+
+                $this->deleteInvoice($invoice, $user);
+                $deletedIds[] = $id;
+            }
+        });
+
+        return [
+            'deleted_ids' => $deletedIds,
+            'deleted_count' => count($deletedIds),
+            'failed' => $failed,
+        ];
+    }
+
+    /**
      * Render professional HTML invoice view.
      * Always reloads the invoice fresh from the database before building the cache key
      * so that any payment updates made during the same request cycle are reflected.

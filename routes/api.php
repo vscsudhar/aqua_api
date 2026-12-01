@@ -112,6 +112,12 @@ Route::prefix('v1')->group(function () {
     Route::get('/invoices/signed/{id}/print', [InvoiceController::class, 'showHtml'])
         ->name('invoices.signed.print')
         ->middleware('signed');
+    Route::get('/invoices/signed-bulk/download', [InvoiceController::class, 'downloadBulkPdf'])
+        ->name('invoices.signed.bulk-download')
+        ->middleware('signed');
+    Route::get('/invoices/signed-bulk/print', [InvoiceController::class, 'showBulkHtml'])
+        ->name('invoices.signed.bulk-print')
+        ->middleware('signed');
 
     // Signed HTML print routes for Public Sales statements (HMAC-signed + expiring)
     Route::get('/public-sales/parties/{partyId}/statement/html', [\App\Http\Controllers\Api\PublicSalesController::class, 'showMonthlyStatementHtml'])
@@ -171,6 +177,9 @@ Route::prefix('v1')->group(function () {
         Route::prefix('invoices')->group(function () {
             Route::get('/next-number', [InvoiceController::class, 'nextNumber']);
             Route::post('/validate-number', [InvoiceController::class, 'validateNumber']);
+            Route::post('/bulk-delete', [InvoiceController::class, 'bulkDelete']);
+            Route::post('/bulk-download', [InvoiceController::class, 'bulkDownload']);
+            Route::post('/bulk-print', [InvoiceController::class, 'bulkPrint']);
             Route::patch('/{id}/number', [InvoiceController::class, 'updateNumber']);
             Route::post('/{id}/finalize', [InvoiceController::class, 'finalize']);
             Route::post('/{id}/cancel', [InvoiceController::class, 'cancel']);
