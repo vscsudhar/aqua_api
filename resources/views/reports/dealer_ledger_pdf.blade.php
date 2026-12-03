@@ -629,7 +629,11 @@
                     <tr>
                         <th style="text-align:left;">Product Specification</th>
                         <th>Unit</th>
-                        <th>Monthly Quantity</th>
+                        <th>Dealer Qty</th>
+                        <th>Dealer Revenue (₹)</th>
+                        <th>Others (Retail) Qty</th>
+                        <th>Others Revenue (₹)</th>
+                        <th>Total Qty</th>
                         <th>Total Value (₹)</th>
                     </tr>
                 </thead>
@@ -638,8 +642,12 @@
                         <tr>
                             <td style="text-align:left;">{{ $pb['name'] }} ({{ $pb['sku'] }})</td>
                             <td style="text-align:center;">{{ $pb['unit'] }}</td>
+                            <td style="text-align:center;">{{ number_format($pb['dealer_quantity'] ?? $pb['total_quantity']) }}</td>
+                            <td style="text-align:right;">₹{{ number_format($pb['dealer_amount'] ?? $pb['total_amount'], 2) }}</td>
+                            <td style="text-align:center;">{{ number_format($pb['others_quantity'] ?? 0) }}</td>
+                            <td style="text-align:right;">₹{{ number_format($pb['others_amount'] ?? 0, 2) }}</td>
                             <td style="text-align:center;font-weight:bold;">{{ number_format($pb['total_quantity']) }}</td>
-                            <td style="text-align:right;">₹{{ number_format($pb['total_amount'], 2) }}</td>
+                            <td style="text-align:right;font-weight:bold;">₹{{ number_format($pb['total_amount'], 2) }}</td>
                         </tr>
                     @endforeach
                 </tbody>

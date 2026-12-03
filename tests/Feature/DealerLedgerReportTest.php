@@ -817,6 +817,15 @@ class DealerLedgerReportTest extends TestCase
         $this->assertEquals(1800.00, (float) $day5Final['payments_received']); // 900 + 300 + 600
         $this->assertEquals(50.00, (float) $matrixFinal->json('data.period1_summary.others.closing_balance'));
 
+        // Product-Wise Monthly Summary Breakdown tracks Dealer, Others, and Total separately
+        $pb = $matrixFinal->json('data.product_breakdown.0');
+        $this->assertEquals(10, $pb['dealer_quantity']);
+        $this->assertEquals(300.00, (float) $pb['dealer_amount']);
+        $this->assertEquals(19, $pb['others_quantity']); // 10 (e2) + 3 (e3) + 6 (e4)
+        $this->assertEquals(1850.00, (float) $pb['others_amount']); // 900 + 350 + 600
+        $this->assertEquals(29, $pb['total_quantity']); // 10 + 19
+        $this->assertEquals(2150.00, (float) $pb['total_amount']); // 300 + 1850
+
         // 9. A second company creating an Others entry on the same date must remain isolated
         $companyB = \App\Models\Company::create([
             'name' => 'Retail Co B',

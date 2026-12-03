@@ -308,15 +308,61 @@ class DealerLedgerReportService
                             'name' => $prodName,
                             'sku' => $prodSku,
                             'unit' => $prodUnit,
+                            'dealer_quantity' => 0,
+                            'dealer_amount' => 0.0,
+                            'others_quantity' => 0,
+                            'others_amount' => 0.0,
                             'total_quantity' => 0,
                             'total_amount' => 0.0,
                         ];
                     }
+                    $productBreakdownTotals[$pId]['dealer_quantity'] += $qty;
+                    $productBreakdownTotals[$pId]['dealer_amount'] += $itemAmount;
                     $productBreakdownTotals[$pId]['total_quantity'] += $qty;
                     $productBreakdownTotals[$pId]['total_amount'] += $itemAmount;
                 }
             }
         }
+
+        // Include Others (Retail) cane counts & filling revenue in the primary refill product breakdown
+        $othersMonthQty = 0;
+        $othersMonthAmt = 0.0;
+        foreach ($othersEntries as $dayGroup) {
+            foreach ($dayGroup as $otherRec) {
+                $othersMonthQty += (int) $otherRec->cane_quantity;
+                $othersMonthAmt += (float) $otherRec->filling_amount;
+            }
+        }
+        $othersMonthAmt = round($othersMonthAmt, 2);
+
+        if ($othersMonthQty > 0 || $othersMonthAmt > 0.001) {
+            $targetPid = $caneProduct?->id ?? (array_key_first($productBreakdownTotals) ?? 0);
+            if (! isset($productBreakdownTotals[$targetPid])) {
+                $productBreakdownTotals[$targetPid] = [
+                    'product_id' => $targetPid,
+                    'name' => $caneProduct?->name ?? '20L Water Can',
+                    'sku' => $caneProduct?->sku ?? 'RETAIL',
+                    'unit' => $caneProduct?->unit ?? 'Can',
+                    'dealer_quantity' => 0,
+                    'dealer_amount' => 0.0,
+                    'others_quantity' => 0,
+                    'others_amount' => 0.0,
+                    'total_quantity' => 0,
+                    'total_amount' => 0.0,
+                ];
+            }
+            $productBreakdownTotals[$targetPid]['others_quantity'] += $othersMonthQty;
+            $productBreakdownTotals[$targetPid]['others_amount'] = round($productBreakdownTotals[$targetPid]['others_amount'] + $othersMonthAmt, 2);
+            $productBreakdownTotals[$targetPid]['total_quantity'] += $othersMonthQty;
+            $productBreakdownTotals[$targetPid]['total_amount'] = round($productBreakdownTotals[$targetPid]['total_amount'] + $othersMonthAmt, 2);
+        }
+
+        foreach ($productBreakdownTotals as &$pbRow) {
+            $pbRow['dealer_amount'] = round((float) $pbRow['dealer_amount'], 2);
+            $pbRow['others_amount'] = round((float) $pbRow['others_amount'], 2);
+            $pbRow['total_amount'] = round((float) $pbRow['total_amount'], 2);
+        }
+        unset($pbRow);
 
         // Group payments by date and dealer - filling payment amounts only (strictly excluding bottle purchase amounts)
         // Also tracks payment methods: Cash (#15803d), UPI (#7e22ce), Card (#0f172a), Other (#0f172a)
