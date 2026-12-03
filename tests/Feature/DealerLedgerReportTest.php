@@ -638,4 +638,113 @@ class DealerLedgerReportTest extends TestCase
         $this->assertEquals(1200.00, $totalCredits);
         $this->assertEquals(3000.00, $totalDebits - $totalCredits);
     }
+
+    public function test_others_retail_details_edit_and_delete_isolation(): void
+    {
+        $company = \App\Models\Company::create([
+            'name' => 'Retail Test Co',
+            'company_code' => 'RET-CO',
+            'status' => 'active',
+        ]);
+        \App\Models\CompanySetting::create([
+            'company_id' => $company->id,
+            'company_name' => 'Retail Test Co',
+            'invoice_prefix' => 'RET-',
+            'default_tax_rate' => 18.00,
+        ]);
+        $user = User::factory()->create([
+            'company_id' => $company->id,
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+        $this->actingAs($user, 'sanctum');
+
+        $dealer = Dealer::create([
+            'company_id' => $company->id,
+            'name' => 'Retail Test Dealer',
+            'code' => 'RTD-01',
+            'phone' => '9876543210',
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $cat = ProductCategory::create(['company_id' => $company->id, 'name' => 'Water', 'code' => 'W-RET', 'is_active' => true]);
+        $unit = Unit::create(['company_id' => $company->id, 'name' => 'Can', 'code' => 'C-RET', 'is_active' => true]);
+        $canProd = Product::create([
+            'company_id' => $company->id,
+            'category_id' => $cat->id,
+            'unit_id' => $unit->id,
+            'name' => '20L Refill Can',
+            'sku' => '20L-RET',
+            'product_type' => 'refill',
+            'unit' => 'Can',
+            'default_price' => 30.00,
+            'tax_rate' => 0.00,
+            'is_active' => true,
+        ]);
+
+        // 1. Create a Dealer supply so we can verify Dealer records remain unaffected
+        $this->postJson('/api/v1/supplies', [
+            'dealer_id' => $dealer->id,
+            'supply_date' => '2026-10-05',
+            'items' => [
+                ['product_id' => $canProd->id, 'quantity' => 10, 'custom_price' => 30.00],
+            ],
+            'payment_amount' => 300.00,
+            'payment_method' => 'cash',
+        ])->assertStatus(201);
+
+        // 2. Create an Others (Retail) entry
+        $storeRes = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 5,
+            'filling_amount' => 150.00,
+            'payments_received' => 150.00,
+            'notes' => 'Walk-in retail',
+        ])->assertStatus(200);
+
+        $othersId = $storeRes->json('data.id');
+        $this->assertNotNull($othersId);
+
+        // 3. Monthly ledger matrix includes the Others ID and values
+        $matrix = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')
+            ->assertStatus(200);
+        $day5Others = collect($matrix->json('data.dates'))->firstWhere('day', 5)['others'];
+        $this->assertEquals($othersId, $day5Others['id']);
+        $this->assertEquals(5, $day5Others['cane_qty']);
+        $this->assertEquals(150.00, (float) $day5Others['filling_amount']);
+
+        // 4. Edit via PUT /api/v1/reports/dealer-ledger/others/{id}
+        $this->putJson("/api/v1/reports/dealer-ledger/others/{$othersId}", [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 8,
+            'filling_amount' => 240.00,
+            'payments_received' => 200.00,
+            'notes' => 'Updated retail note',
+        ])->assertStatus(200)
+          ->assertJsonPath('data.cane_quantity', 8)
+          ->assertJsonPath('data.notes', 'Updated retail note');
+
+        $matrixAfterEdit = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')->assertStatus(200);
+        $p1Others = $matrixAfterEdit->json('data.period1_summary.others');
+        $this->assertEquals(8, $p1Others['total_canes']);
+        $this->assertEquals(240.00, (float) $p1Others['total_filling']);
+        $this->assertEquals(200.00, (float) $p1Others['total_payments']);
+        $this->assertEquals(40.00, (float) $p1Others['closing_balance']);
+
+        // 5. Delete via DELETE /api/v1/reports/dealer-ledger/others/{id}
+        $this->deleteJson("/api/v1/reports/dealer-ledger/others/{$othersId}")
+            ->assertStatus(200);
+
+        $matrixAfterDelete = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')->assertStatus(200);
+        $p1OthersAfterDel = $matrixAfterDelete->json('data.period1_summary.others');
+        $this->assertEquals(0, $p1OthersAfterDel['total_canes']);
+        $this->assertEquals(0.00, (float) $p1OthersAfterDel['total_filling']);
+        $this->assertEquals(0.00, (float) $p1OthersAfterDel['closing_balance']);
+
+        // Dealer totals remain completely unaffected
+        $p1Dealer1 = $matrixAfterDelete->json("data.period1_summary.dealers.{$dealer->id}");
+        $this->assertEquals(10, $p1Dealer1['total_canes']);
+        $this->assertEquals(300.00, (float) $p1Dealer1['total_filling']);
+        $this->assertEquals(300.00, (float) $p1Dealer1['total_payments']);
+    }
 }

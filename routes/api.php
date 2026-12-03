@@ -262,6 +262,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/cell-transactions', [DealerLedgerReportController::class, 'cellTransactions']);
             Route::get('/others', [DealerLedgerReportController::class, 'getOthers']);
             Route::post('/others', [DealerLedgerReportController::class, 'storeOthers']);
+            Route::put('/others/{id}', [DealerLedgerReportController::class, 'updateOthers']);
+            Route::delete('/others/{id}', [DealerLedgerReportController::class, 'destroyOthers']);
             Route::get('/export-pdf', [DealerLedgerReportController::class, 'exportPdf']);
             Route::get('/export-excel', [DealerLedgerReportController::class, 'exportExcel']);
             Route::get('/export-csv', [DealerLedgerReportController::class, 'exportCsv']);

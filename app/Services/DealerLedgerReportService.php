@@ -393,6 +393,7 @@ class DealerLedgerReportService
                 'period' => $period,
                 'dealers' => [],
                 'others' => [
+                    'id' => null,
                     'cane_qty' => 0,
                     'filling_amount' => 0.0,
                     'payments_received' => 0.0,
@@ -420,6 +421,7 @@ class DealerLedgerReportService
                 $otherRec = $othersEntries[$dateKey];
                 $otherPayments = (float) $otherRec->payments_received;
                 $dayRow['others'] = [
+                    'id' => (int) $otherRec->id,
                     'cane_qty' => (int) $otherRec->cane_quantity,
                     'filling_amount' => (float) $otherRec->filling_amount,
                     'payments_received' => $otherPayments,
@@ -772,6 +774,41 @@ class DealerLedgerReportService
                 'updated_by' => $userId,
             ]
         );
+    }
+
+    /**
+     * Updates an existing daily "Others" transaction by ID.
+     */
+    public function updateOtherTransaction(int $id, array $data, ?int $userId = null): DailyOtherTransaction
+    {
+        $record = DailyOtherTransaction::findOrFail($id);
+        $date = ! empty($data['transaction_date'])
+            ? Carbon::parse($data['transaction_date'])->toDateString()
+            : Carbon::parse($record->transaction_date)->toDateString();
+        $day = Carbon::parse($date)->day;
+        $period = $day <= 15 ? 1 : 2;
+
+        $record->update([
+            'transaction_date' => $date,
+            'period' => $period,
+            'cane_quantity' => array_key_exists('cane_quantity', $data) ? (int) ($data['cane_quantity'] ?? 0) : $record->cane_quantity,
+            'filling_amount' => array_key_exists('filling_amount', $data) ? round((float) ($data['filling_amount'] ?? 0.0), 2) : $record->filling_amount,
+            'payments_received' => array_key_exists('payments_received', $data) ? round((float) ($data['payments_received'] ?? 0.0), 2) : $record->payments_received,
+            'notes' => array_key_exists('notes', $data) ? $data['notes'] : $record->notes,
+            'updated_by' => $userId,
+        ]);
+
+        return $record->fresh(['creator:id,name', 'updater:id,name']);
+    }
+
+    /**
+     * Deletes a single daily "Others" transaction by ID.
+     */
+    public function deleteOtherTransaction(int $id): bool
+    {
+        $record = DailyOtherTransaction::findOrFail($id);
+
+        return (bool) $record->delete();
     }
 
     /**

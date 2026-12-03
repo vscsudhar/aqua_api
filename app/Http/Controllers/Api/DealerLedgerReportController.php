@@ -98,6 +98,51 @@ class DealerLedgerReportController extends Controller
     }
 
     /**
+     * Updates an existing daily Others entry by ID.
+     */
+    public function updateOthers(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'transaction_date' => ['sometimes', 'date'],
+            'cane_quantity' => ['nullable', 'integer', 'min:0'],
+            'filling_amount' => ['nullable', 'numeric', 'min:0'],
+            'payments_received' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $record = $this->reportService->updateOtherTransaction($id, $validated, auth()->id());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daily Others entry updated successfully.',
+            'data' => [
+                'id' => (int) $record->id,
+                'transaction_date' => Carbon::parse($record->transaction_date)->toDateString(),
+                'period' => (int) $record->period,
+                'cane_quantity' => (int) $record->cane_quantity,
+                'filling_amount' => (float) $record->filling_amount,
+                'payments_received' => (float) $record->payments_received,
+                'notes' => $record->notes,
+                'created_by' => $record->created_by,
+                'updated_by' => $record->updated_by,
+            ],
+        ]);
+    }
+
+    /**
+     * Deletes a single daily Others entry by ID.
+     */
+    public function destroyOthers(int $id): JsonResponse
+    {
+        $this->reportService->deleteOtherTransaction($id);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daily Others entry deleted successfully.',
+        ]);
+    }
+
+    /**
      * Retrieves all original source transactions contributing to a specific dealer cell on a given date.
      */
     public function cellTransactions(Request $request): JsonResponse
