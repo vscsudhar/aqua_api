@@ -746,5 +746,34 @@ class DealerLedgerReportTest extends TestCase
         $this->assertEquals(10, $p1Dealer1['total_canes']);
         $this->assertEquals(300.00, (float) $p1Dealer1['total_filling']);
         $this->assertEquals(300.00, (float) $p1Dealer1['total_payments']);
+
+        // 6. Re-creating on the same soft-deleted date must succeed without 500 unique violation
+        $recreateRes = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 3,
+            'filling_amount' => 90.00,
+            'payments_received' => 90.00,
+            'notes' => 'Recreated after delete',
+        ])->assertStatus(200);
+        $this->assertEquals($othersId, $recreateRes->json('data.id'));
+
+        // 7. A second company creating an Others entry on the same date must also succeed without 500
+        $companyB = \App\Models\Company::create([
+            'name' => 'Retail Co B',
+            'company_code' => 'RET-B',
+            'status' => 'active',
+        ]);
+        $userB = User::factory()->create([
+            'company_id' => $companyB->id,
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+        $this->actingAs($userB, 'sanctum')
+            ->postJson('/api/v1/reports/dealer-ledger/others', [
+                'transaction_date' => '2026-10-05',
+                'cane_quantity' => 2,
+                'filling_amount' => 60.00,
+                'payments_received' => 60.00,
+            ])->assertStatus(200);
     }
 }

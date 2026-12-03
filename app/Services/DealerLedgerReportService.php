@@ -762,18 +762,38 @@ class DealerLedgerReportService
         $day = Carbon::parse($date)->day;
         $period = $day <= 15 ? 1 : 2;
 
-        return DailyOtherTransaction::updateOrCreate(
-            ['transaction_date' => $date],
-            [
+        // Check including soft-deleted rows (company-scoped via BelongsToCompany) to avoid unique key 500 errors
+        $existing = DailyOtherTransaction::withTrashed()
+            ->whereDate('transaction_date', $date)
+            ->first();
+
+        if ($existing) {
+            if ($existing->trashed()) {
+                $existing->restore();
+            }
+            $existing->update([
+                'transaction_date' => $date,
                 'period' => $period,
                 'cane_quantity' => (int) ($data['cane_quantity'] ?? 0),
                 'filling_amount' => round((float) ($data['filling_amount'] ?? 0.0), 2),
                 'payments_received' => round((float) ($data['payments_received'] ?? 0.0), 2),
                 'notes' => $data['notes'] ?? null,
-                'created_by' => $userId,
                 'updated_by' => $userId,
-            ]
-        );
+            ]);
+
+            return $existing->fresh(['creator:id,name', 'updater:id,name']);
+        }
+
+        return DailyOtherTransaction::create([
+            'transaction_date' => $date,
+            'period' => $period,
+            'cane_quantity' => (int) ($data['cane_quantity'] ?? 0),
+            'filling_amount' => round((float) ($data['filling_amount'] ?? 0.0), 2),
+            'payments_received' => round((float) ($data['payments_received'] ?? 0.0), 2),
+            'notes' => $data['notes'] ?? null,
+            'created_by' => $userId,
+            'updated_by' => $userId,
+        ]);
     }
 
     /**
@@ -787,6 +807,22 @@ class DealerLedgerReportService
             : Carbon::parse($record->transaction_date)->toDateString();
         $day = Carbon::parse($date)->day;
         $period = $day <= 15 ? 1 : 2;
+
+        // If moving to a date that only has a soft-deleted record, remove the trashed row to avoid unique key conflict
+        $conflict = DailyOtherTransaction::withTrashed()
+            ->whereDate('transaction_date', $date)
+            ->where('id', '!=', $record->id)
+            ->first();
+
+        if ($conflict) {
+            if ($conflict->trashed()) {
+                $conflict->forceDelete();
+            } else {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'transaction_date' => ["An Others (Retail) entry already exists for {$date}."],
+                ]);
+            }
+        }
 
         $record->update([
             'transaction_date' => $date,
