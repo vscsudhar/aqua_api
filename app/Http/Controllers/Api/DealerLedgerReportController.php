@@ -190,8 +190,9 @@ class DealerLedgerReportController extends Controller
         }
 
         $caneProductId = $request->filled('cane_product_id') ? (int) $request->input('cane_product_id') : null;
+        $showDecimals = $request->boolean('show_decimals', false);
 
-        return $this->reportService->exportPdf($year, $month, $dealerIds, $caneProductId, $detailed);
+        return $this->reportService->exportPdf($year, $month, $dealerIds, $caneProductId, $detailed, $showDecimals);
     }
 
     /**
@@ -211,8 +212,9 @@ class DealerLedgerReportController extends Controller
         }
 
         $caneProductId = $request->filled('cane_product_id') ? (int) $request->input('cane_product_id') : null;
+        $showDecimals = $request->boolean('show_decimals', false);
 
-        return $this->reportService->exportExcel($year, $month, $dealerIds, $caneProductId);
+        return $this->reportService->exportExcel($year, $month, $dealerIds, $caneProductId, $showDecimals);
     }
 
     /**
@@ -232,7 +234,8 @@ class DealerLedgerReportController extends Controller
         }
 
         $caneProductId = $request->filled('cane_product_id') ? (int) $request->input('cane_product_id') : null;
+        $showDecimals = $request->boolean('show_decimals', false);
 
-        return $this->reportService->exportCsv($year, $month, $dealerIds, $caneProductId);
+        return $this->reportService->exportCsv($year, $month, $dealerIds, $caneProductId, $showDecimals);
     }
 }

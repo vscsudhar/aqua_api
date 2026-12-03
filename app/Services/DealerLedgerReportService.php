@@ -899,10 +899,11 @@ class DealerLedgerReportService
     /**
      * Exports the monthly dealer ledger as a styled A4 landscape PDF.
      */
-    public function exportPdf(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null, bool $detailed = false)
+    public function exportPdf(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null, bool $detailed = false, bool $showDecimals = false)
     {
         $data = $this->generateMonthlyLedger($year, $month, $dealerIds, $caneProductId);
         $data['is_detailed'] = $detailed;
+        $data['show_decimals'] = $showDecimals;
 
         $pdf = Pdf::loadView('reports.dealer_ledger_pdf', $data);
         $pdf->setPaper('a4', 'landscape');
@@ -925,9 +926,21 @@ class DealerLedgerReportService
     /**
      * Exports the monthly dealer ledger as a styled Excel (.xlsx) file.
      */
-    public function exportExcel(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null): StreamedResponse
+    public function exportExcel(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null, bool $showDecimals = false): StreamedResponse
     {
         $data = $this->generateMonthlyLedger($year, $month, $dealerIds, $caneProductId);
+        $excelCurrencyFmt = $showDecimals ? '#,##0.00' : '#,##0.##';
+        $fmtInlineAmount = function ($val) use ($showDecimals): string {
+            $v = round((float) $val, 2);
+            if (abs($v) < 0.005) {
+                $v = 0.0;
+            }
+            if ($showDecimals) {
+                return number_format($v, 2);
+            }
+            $formatted = number_format($v, 2);
+            return str_contains($formatted, '.') ? rtrim(rtrim($formatted, '0'), '.') : $formatted;
+        };
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Dealer Ledger '.$data['report_meta']['month_name']);
@@ -1011,13 +1024,13 @@ class DealerLedgerReportService
                 $colLetter = Coordinate::stringFromColumnIndex($col);
                 $op = $periodSummary['dealers'][$d['id']]['opening_balance'];
                 $sheet->setCellValue("{$colLetter}{$row}", $op);
-                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 $col++;
             }
             $sheet->setCellValue("{$othersColLetter}{$row}", $periodSummary['others']['opening_balance']);
-            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->setCellValue("{$totalColLetter}{$row}", $periodSummary['totals']['opening_balance']);
-            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
 
             $opRange = "A{$row}:{$lastColLetter}{$row}";
             $sheet->getStyle($opRange)->getFont()->setBold(true)->setColor(new Color('8A5000'));
@@ -1041,9 +1054,9 @@ class DealerLedgerReportService
 
                     $text = $dEntry['cane_qty'];
                     if ($dEntry['payments_received'] > 0) {
-                        $text .= ' (₹'.round($dEntry['payments_received']).' pd)';
+                        $text .= ' (₹'.$fmtInlineAmount($dEntry['payments_received']).' pd)';
                     } elseif ($dEntry['filling_amount'] > 0) {
-                        $text .= ' [₹'.round($dEntry['filling_amount']).']';
+                        $text .= ' [₹'.$fmtInlineAmount($dEntry['filling_amount']).']';
                     }
 
                     $sheet->setCellValue("{$colLetter}{$row}", $text);
@@ -1054,13 +1067,13 @@ class DealerLedgerReportService
                 $oEntry = $dayData['others'];
                 $oText = $oEntry['cane_qty'];
                 if ($oEntry['payments_received'] > 0) {
-                    $oText .= ' (₹'.round($oEntry['payments_received']).' pd)';
+                    $oText .= ' (₹'.$fmtInlineAmount($oEntry['payments_received']).' pd)';
                 }
                 $sheet->setCellValue("{$othersColLetter}{$row}", $oText);
 
                 // Total
                 $tEntry = $dayData['totals'];
-                $sheet->setCellValue("{$totalColLetter}{$row}", "{$tEntry['cane_qty']}\n₹".number_format($tEntry['filling_amount'], 2));
+                $sheet->setCellValue("{$totalColLetter}{$row}", "{$tEntry['cane_qty']}\n₹".$fmtInlineAmount($tEntry['filling_amount']));
                 $sheet->getStyle("{$totalColLetter}{$row}")->getAlignment()->setWrapText(true);
 
                 if ($d % 2 == 0) {
@@ -1092,13 +1105,13 @@ class DealerLedgerReportService
             foreach ($dealers as $d) {
                 $colLetter = Coordinate::stringFromColumnIndex($col);
                 $sheet->setCellValue("{$colLetter}{$row}", $periodSummary['dealers'][$d['id']]['total_filling']);
-                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 $col++;
             }
             $sheet->setCellValue("{$othersColLetter}{$row}", $periodSummary['others']['total_filling']);
-            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->setCellValue("{$totalColLetter}{$row}", $periodSummary['totals']['total_filling']);
-            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFont()->setBold(true)->setColor(new Color('0D47A1'));
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('E3F2FD');
             $row++;
@@ -1110,13 +1123,13 @@ class DealerLedgerReportService
             foreach ($dealers as $d) {
                 $colLetter = Coordinate::stringFromColumnIndex($col);
                 $sheet->setCellValue("{$colLetter}{$row}", $periodSummary['dealers'][$d['id']]['total_due']);
-                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 $col++;
             }
             $sheet->setCellValue("{$othersColLetter}{$row}", $periodSummary['others']['total_due']);
-            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->setCellValue("{$totalColLetter}{$row}", $periodSummary['totals']['total_due']);
-            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFont()->setBold(true)->setColor(new Color('E65100'));
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE0B2');
             $row++;
@@ -1128,13 +1141,13 @@ class DealerLedgerReportService
             foreach ($dealers as $d) {
                 $colLetter = Coordinate::stringFromColumnIndex($col);
                 $sheet->setCellValue("{$colLetter}{$row}", $periodSummary['dealers'][$d['id']]['total_payments']);
-                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 $col++;
             }
             $sheet->setCellValue("{$othersColLetter}{$row}", $periodSummary['others']['total_payments']);
-            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->setCellValue("{$totalColLetter}{$row}", $periodSummary['totals']['total_payments']);
-            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFont()->setBold(true)->setColor(new Color('1B5E20'));
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('E8F5E9');
             $row++;
@@ -1146,13 +1159,13 @@ class DealerLedgerReportService
             foreach ($dealers as $d) {
                 $colLetter = Coordinate::stringFromColumnIndex($col);
                 $sheet->setCellValue("{$colLetter}{$row}", $periodSummary['dealers'][$d['id']]['closing_balance']);
-                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 $col++;
             }
             $sheet->setCellValue("{$othersColLetter}{$row}", $periodSummary['others']['closing_balance']);
-            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->setCellValue("{$totalColLetter}{$row}", $periodSummary['totals']['closing_balance']);
-            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFont()->setBold(true)->setColor(new Color('B71C1C'));
             $sheet->getStyle("A{$row}:{$lastColLetter}{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFEBEE');
             $row += 2; // Spacing
@@ -1191,20 +1204,20 @@ class DealerLedgerReportService
                 $val = $mSummary['dealers'][$d['id']][$key];
                 $sheet->setCellValue("{$colLetter}{$row}", $val);
                 if ($isCurrency) {
-                    $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                    $sheet->getStyle("{$colLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
                 }
                 $col++;
             }
             $oVal = $mSummary['others'][$key];
             $sheet->setCellValue("{$othersColLetter}{$row}", $oVal);
             if ($isCurrency) {
-                $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$othersColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             }
 
             $tVal = $mSummary['totals'][$key];
             $sheet->setCellValue("{$totalColLetter}{$row}", $tVal);
             if ($isCurrency) {
-                $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
+                $sheet->getStyle("{$totalColLetter}{$row}")->getNumberFormat()->setFormatCode($excelCurrencyFmt);
             }
 
             $range = "A{$row}:{$lastColLetter}{$row}";
@@ -1237,13 +1250,21 @@ class DealerLedgerReportService
     /**
      * Exports the monthly dealer ledger as CSV.
      */
-    public function exportCsv(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null): StreamedResponse
+    public function exportCsv(int $year, int $month, array $dealerIds = [], ?int $caneProductId = null, bool $showDecimals = false): StreamedResponse
     {
         $data = $this->generateMonthlyLedger($year, $month, $dealerIds, $caneProductId);
         $fileName = sprintf('Dealer_Ledger_Report_%d_%02d.csv', $year, $month);
+        $fmtCsvAmount = function ($val) use ($showDecimals): string {
+            $v = round((float) $val, 2);
+            if (abs($v) < 0.005) {
+                $v = 0.0;
+            }
+            $formatted = number_format($v, 2, '.', '');
+            return $showDecimals ? $formatted : rtrim(rtrim($formatted, '0'), '.');
+        };
 
         return new StreamedResponse(
-            function () use ($data) {
+            function () use ($data, $fmtCsvAmount) {
                 $handle = fopen('php://output', 'w');
 
                 // Header
@@ -1261,17 +1282,17 @@ class DealerLedgerReportService
                 fputcsv($handle, $headers);
 
                 // Helper for CSV periods
-                $outputCsvPeriod = function ($periodKey, $startDay, $endDay) use ($handle, $data) {
+                $outputCsvPeriod = function ($periodKey, $startDay, $endDay) use ($handle, $data, $fmtCsvAmount) {
                     $p = $data[$periodKey];
                     fputcsv($handle, ['--- '.$p['title'].' ---']);
 
                     // Opening
                     $opRow = ['OPENING', 'BAL'];
                     foreach ($data['dealers'] as $d) {
-                        $opRow[] = $p['dealers'][$d['id']]['opening_balance'];
+                        $opRow[] = $fmtCsvAmount($p['dealers'][$d['id']]['opening_balance']);
                     }
-                    $opRow[] = $p['others']['opening_balance'];
-                    $opRow[] = $p['totals']['opening_balance'];
+                    $opRow[] = $fmtCsvAmount($p['others']['opening_balance']);
+                    $opRow[] = $fmtCsvAmount($p['totals']['opening_balance']);
                     fputcsv($handle, $opRow);
 
                     // Daily
@@ -1291,19 +1312,20 @@ class DealerLedgerReportService
 
                     // Summary
                     $metrics = [
-                        ['TOTAL CANES', 'total_canes'],
-                        ['FILLING AMOUNT', 'total_filling'],
-                        ['TOTAL DUE', 'total_due'],
-                        ['PAYMENTS PAID', 'total_payments'],
-                        ['CLOSING BALANCE', 'closing_balance'],
+                        ['TOTAL CANES', 'total_canes', false],
+                        ['FILLING AMOUNT', 'total_filling', true],
+                        ['TOTAL DUE', 'total_due', true],
+                        ['PAYMENTS PAID', 'total_payments', true],
+                        ['CLOSING BALANCE', 'closing_balance', true],
                     ];
-                    foreach ($metrics as [$label, $key]) {
+                    foreach ($metrics as [$label, $key, $isMonetary]) {
                         $r = [$label, ''];
                         foreach ($data['dealers'] as $d) {
-                            $r[] = $p['dealers'][$d['id']][$key];
+                            $val = $p['dealers'][$d['id']][$key];
+                            $r[] = $isMonetary ? $fmtCsvAmount($val) : $val;
                         }
-                        $r[] = $p['others'][$key];
-                        $r[] = $p['totals'][$key];
+                        $r[] = $isMonetary ? $fmtCsvAmount($p['others'][$key]) : $p['others'][$key];
+                        $r[] = $isMonetary ? $fmtCsvAmount($p['totals'][$key]) : $p['totals'][$key];
                         fputcsv($handle, $r);
                     }
                     fputcsv($handle, []);

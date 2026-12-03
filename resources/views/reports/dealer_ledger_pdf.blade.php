@@ -167,6 +167,17 @@
     </style>
 </head>
 <body>
+@php
+    $showDecimalsFlag = !empty($show_decimals);
+    $fmtAmt = function ($val) use ($showDecimalsFlag): string {
+        $v = round((float) $val, 2);
+        if (abs($v) < 0.005) {
+            $v = 0.0;
+        }
+        $formatted = number_format($v, 2);
+        return $showDecimalsFlag ? $formatted : (str_contains($formatted, '.') ? rtrim(rtrim($formatted, '0'), '.') : $formatted);
+    };
+@endphp
     @php
         $dealerCount = count($dealers);
         $detailed = !empty($is_detailed);
@@ -209,10 +220,10 @@
                 <tr class="row-opening">
                     <td colspan="2" style="text-align:right;padding-right:4px;">OPENING BAL</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period1_summary['dealers'][$d['id']]['opening_balance'], 2) }}</td>
+                        <td>{{ $fmtAmt($period1_summary['dealers'][$d['id']]['opening_balance']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period1_summary['others']['opening_balance'], 2) }}</td>
-                    <td style="font-weight:bold;">{{ number_format($period1_summary['totals']['opening_balance'], 2) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['others']['opening_balance']) }}</td>
+                    <td style="font-weight:bold;">{{ $fmtAmt($period1_summary['totals']['opening_balance']) }}</td>
                 </tr>
 
                 {{-- Period 1 Daily Rows (Days 1 to 15) --}}
@@ -233,7 +244,7 @@
                                             @endif
                                             @if(!empty($ent['payment_breakdown']))
                                                 @foreach($ent['payment_breakdown'] as $pb)
-                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                                 @endforeach
                                             @elseif($ent['payments_received'] > 0)
                                                 <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($ent['payments_received']) }}</span>
@@ -246,7 +257,7 @@
                                             {{ $ent['cane_qty'] > 0 ? $ent['cane_qty'] : '' }}
                                             @if(!empty($ent['payment_breakdown']))
                                                 @foreach($ent['payment_breakdown'] as $pb)
-                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                                 @endforeach
                                             @elseif($ent['payments_received'] > 0)
                                                 <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($ent['payments_received']) }}</span>
@@ -263,7 +274,7 @@
                                         <b>{{ $dData['others']['cane_qty'] }} cans</b>
                                         @if(!empty($dData['others']['payment_breakdown']))
                                             @foreach($dData['others']['payment_breakdown'] as $pb)
-                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                             @endforeach
                                         @elseif($dData['others']['payments_received'] > 0)
                                             <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($dData['others']['payments_received']) }}</span>
@@ -276,7 +287,7 @@
                                         {{ $dData['others']['cane_qty'] > 0 ? $dData['others']['cane_qty'] : '' }}
                                         @if(!empty($dData['others']['payment_breakdown']))
                                             @foreach($dData['others']['payment_breakdown'] as $pb)
-                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                             @endforeach
                                         @elseif($dData['others']['payments_received'] > 0)
                                             <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($dData['others']['payments_received']) }}</span>
@@ -290,20 +301,20 @@
                                 @if($detailed)
                                     <b>{{ $dData['totals']['cane_qty'] }}</b>
                                     @if($dData['totals']['filling_amount'] > 0)
-                                        <br><span style="font-size:6.0pt;color:#003366;">₹{{ number_format($dData['totals']['filling_amount'], 0) }}</span>
+                                        <br><span style="font-size:6.0pt;color:#003366;">₹{{ $fmtAmt($dData['totals']['filling_amount']) }}</span>
                                     @endif
                                     @if(!empty($dData['totals']['payment_breakdown']))
                                         @foreach($dData['totals']['payment_breakdown'] as $pb)
-                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                         @endforeach
                                     @elseif($dData['totals']['payments_received'] > 0)
-                                        <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;">₹{{ number_format($dData['totals']['payments_received'], 0) }}</span>
+                                        <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;">₹{{ $fmtAmt($dData['totals']['payments_received']) }}</span>
                                     @endif
                                 @else
                                     {{ $dData['totals']['cane_qty'] > 0 ? $dData['totals']['cane_qty'] : '-' }}
                                     @if(!empty($dData['totals']['payment_breakdown']))
                                         @foreach($dData['totals']['payment_breakdown'] as $pb)
-                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                         @endforeach
                                     @endif
                                 @endif
@@ -324,34 +335,34 @@
                 <tr class="row-filling">
                     <td colspan="2" style="text-align:right;">P1 FILLING (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period1_summary['dealers'][$d['id']]['total_filling'], 2) }}</td>
+                        <td>{{ $fmtAmt($period1_summary['dealers'][$d['id']]['total_filling']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period1_summary['others']['total_filling'], 2) }}</td>
-                    <td>{{ number_format($period1_summary['totals']['total_filling'], 2) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['others']['total_filling']) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['totals']['total_filling']) }}</td>
                 </tr>
                 <tr class="row-due">
                     <td colspan="2" style="text-align:right;">P1 TOTAL DUE (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period1_summary['dealers'][$d['id']]['total_due'], 2) }}</td>
+                        <td>{{ $fmtAmt($period1_summary['dealers'][$d['id']]['total_due']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period1_summary['others']['total_due'], 2) }}</td>
-                    <td>{{ number_format($period1_summary['totals']['total_due'], 2) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['others']['total_due']) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['totals']['total_due']) }}</td>
                 </tr>
                 <tr class="row-payments">
                     <td colspan="2" style="text-align:right;">P1 PAYMENTS (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period1_summary['dealers'][$d['id']]['total_payments'], 2) }}</td>
+                        <td>{{ $fmtAmt($period1_summary['dealers'][$d['id']]['total_payments']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period1_summary['others']['total_payments'], 2) }}</td>
-                    <td>{{ number_format($period1_summary['totals']['total_payments'], 2) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['others']['total_payments']) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['totals']['total_payments']) }}</td>
                 </tr>
                 <tr class="row-closing">
                     <td colspan="2" style="text-align:right;">P1 CLOSING BAL</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period1_summary['dealers'][$d['id']]['closing_balance'], 2) }}</td>
+                        <td>{{ $fmtAmt($period1_summary['dealers'][$d['id']]['closing_balance']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period1_summary['others']['closing_balance'], 2) }}</td>
-                    <td>{{ number_format($period1_summary['totals']['closing_balance'], 2) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['others']['closing_balance']) }}</td>
+                    <td>{{ $fmtAmt($period1_summary['totals']['closing_balance']) }}</td>
                 </tr>
             </tbody>
         </table>
@@ -408,10 +419,10 @@
                 <tr class="row-opening">
                     <td colspan="2" style="text-align:right;padding-right:4px;">P2 OPENING BAL</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period2_summary['dealers'][$d['id']]['opening_balance'], 2) }}</td>
+                        <td>{{ $fmtAmt($period2_summary['dealers'][$d['id']]['opening_balance']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period2_summary['others']['opening_balance'], 2) }}</td>
-                    <td style="font-weight:bold;">{{ number_format($period2_summary['totals']['opening_balance'], 2) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['others']['opening_balance']) }}</td>
+                    <td style="font-weight:bold;">{{ $fmtAmt($period2_summary['totals']['opening_balance']) }}</td>
                 </tr>
 
                 {{-- Period 2 Daily Rows (Days 16 to $daysInMonth) --}}
@@ -432,7 +443,7 @@
                                             @endif
                                             @if(!empty($ent['payment_breakdown']))
                                                 @foreach($ent['payment_breakdown'] as $pb)
-                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                                 @endforeach
                                             @elseif($ent['payments_received'] > 0)
                                                 <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($ent['payments_received']) }}</span>
@@ -445,7 +456,7 @@
                                             {{ $ent['cane_qty'] > 0 ? $ent['cane_qty'] : '' }}
                                             @if(!empty($ent['payment_breakdown']))
                                                 @foreach($ent['payment_breakdown'] as $pb)
-                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                    <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                                 @endforeach
                                             @elseif($ent['payments_received'] > 0)
                                                 <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($ent['payments_received']) }}</span>
@@ -462,7 +473,7 @@
                                         <b>{{ $dData['others']['cane_qty'] }} cans</b>
                                         @if(!empty($dData['others']['payment_breakdown']))
                                             @foreach($dData['others']['payment_breakdown'] as $pb)
-                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                             @endforeach
                                         @elseif($dData['others']['payments_received'] > 0)
                                             <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($dData['others']['payments_received']) }}</span>
@@ -475,7 +486,7 @@
                                         {{ $dData['others']['cane_qty'] > 0 ? $dData['others']['cane_qty'] : '' }}
                                         @if(!empty($dData['others']['payment_breakdown']))
                                             @foreach($dData['others']['payment_breakdown'] as $pb)
-                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                                <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                             @endforeach
                                         @elseif($dData['others']['payments_received'] > 0)
                                             <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;white-space:nowrap;">Cash: ₹{{ round($dData['others']['payments_received']) }}</span>
@@ -489,20 +500,20 @@
                                 @if($detailed)
                                     <b>{{ $dData['totals']['cane_qty'] }}</b>
                                     @if($dData['totals']['filling_amount'] > 0)
-                                        <br><span style="font-size:6.0pt;color:#003366;">₹{{ number_format($dData['totals']['filling_amount'], 0) }}</span>
+                                        <br><span style="font-size:6.0pt;color:#003366;">₹{{ $fmtAmt($dData['totals']['filling_amount']) }}</span>
                                     @endif
                                     @if(!empty($dData['totals']['payment_breakdown']))
                                         @foreach($dData['totals']['payment_breakdown'] as $pb)
-                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                         @endforeach
                                     @elseif($dData['totals']['payments_received'] > 0)
-                                        <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;">₹{{ number_format($dData['totals']['payments_received'], 0) }}</span>
+                                        <br><span style="color:#15803d;font-size:5.8pt;font-weight:bold;">₹{{ $fmtAmt($dData['totals']['payments_received']) }}</span>
                                     @endif
                                 @else
                                     {{ $dData['totals']['cane_qty'] > 0 ? $dData['totals']['cane_qty'] : '-' }}
                                     @if(!empty($dData['totals']['payment_breakdown']))
                                         @foreach($dData['totals']['payment_breakdown'] as $pb)
-                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ number_format(round($pb['amount'])) }}</span>
+                                            <br><span style="color:{{ $pb['color'] }};font-size:5.8pt;font-weight:bold;white-space:nowrap;">{{ $pb['method'] }}: ₹{{ $fmtAmt($pb['amount']) }}</span>
                                         @endforeach
                                     @endif
                                 @endif
@@ -523,34 +534,34 @@
                 <tr class="row-filling">
                     <td colspan="2" style="text-align:right;">P2 FILLING (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period2_summary['dealers'][$d['id']]['total_filling'], 2) }}</td>
+                        <td>{{ $fmtAmt($period2_summary['dealers'][$d['id']]['total_filling']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period2_summary['others']['total_filling'], 2) }}</td>
-                    <td>{{ number_format($period2_summary['totals']['total_filling'], 2) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['others']['total_filling']) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['totals']['total_filling']) }}</td>
                 </tr>
                 <tr class="row-due">
                     <td colspan="2" style="text-align:right;">P2 TOTAL DUE (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period2_summary['dealers'][$d['id']]['total_due'], 2) }}</td>
+                        <td>{{ $fmtAmt($period2_summary['dealers'][$d['id']]['total_due']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period2_summary['others']['total_due'], 2) }}</td>
-                    <td>{{ number_format($period2_summary['totals']['total_due'], 2) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['others']['total_due']) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['totals']['total_due']) }}</td>
                 </tr>
                 <tr class="row-payments">
                     <td colspan="2" style="text-align:right;">P2 PAYMENTS (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period2_summary['dealers'][$d['id']]['total_payments'], 2) }}</td>
+                        <td>{{ $fmtAmt($period2_summary['dealers'][$d['id']]['total_payments']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period2_summary['others']['total_payments'], 2) }}</td>
-                    <td>{{ number_format($period2_summary['totals']['total_payments'], 2) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['others']['total_payments']) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['totals']['total_payments']) }}</td>
                 </tr>
                 <tr class="row-closing">
                     <td colspan="2" style="text-align:right;">P2 CLOSING BAL</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($period2_summary['dealers'][$d['id']]['closing_balance'], 2) }}</td>
+                        <td>{{ $fmtAmt($period2_summary['dealers'][$d['id']]['closing_balance']) }}</td>
                     @endforeach
-                    <td>{{ number_format($period2_summary['others']['closing_balance'], 2) }}</td>
-                    <td>{{ number_format($period2_summary['totals']['closing_balance'], 2) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['others']['closing_balance']) }}</td>
+                    <td>{{ $fmtAmt($period2_summary['totals']['closing_balance']) }}</td>
                 </tr>
 
                 {{-- ========================================================= --}}
@@ -564,10 +575,10 @@
                 <tr class="row-opening">
                     <td colspan="2" style="text-align:right;">MONTH OPENING BAL</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($month_summary['dealers'][$d['id']]['month_opening_balance'], 2) }}</td>
+                        <td>{{ $fmtAmt($month_summary['dealers'][$d['id']]['month_opening_balance']) }}</td>
                     @endforeach
-                    <td>{{ number_format($month_summary['others']['month_opening_balance'], 2) }}</td>
-                    <td style="font-weight:bold;">{{ number_format($month_summary['totals']['month_opening_balance'], 2) }}</td>
+                    <td>{{ $fmtAmt($month_summary['others']['month_opening_balance']) }}</td>
+                    <td style="font-weight:bold;">{{ $fmtAmt($month_summary['totals']['month_opening_balance']) }}</td>
                 </tr>
                 <tr class="row-canes">
                     <td colspan="2" style="text-align:right;">MONTH TOTAL CANES</td>
@@ -580,26 +591,26 @@
                 <tr class="row-filling">
                     <td colspan="2" style="text-align:right;">MONTH FILLING (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($month_summary['dealers'][$d['id']]['total_filling'], 2) }}</td>
+                        <td>{{ $fmtAmt($month_summary['dealers'][$d['id']]['total_filling']) }}</td>
                     @endforeach
-                    <td>{{ number_format($month_summary['others']['total_filling'], 2) }}</td>
-                    <td>{{ number_format($month_summary['totals']['total_filling'], 2) }}</td>
+                    <td>{{ $fmtAmt($month_summary['others']['total_filling']) }}</td>
+                    <td>{{ $fmtAmt($month_summary['totals']['total_filling']) }}</td>
                 </tr>
                 <tr class="row-payments">
                     <td colspan="2" style="text-align:right;">MONTH PAYMENTS (₹)</td>
                     @foreach($dealers as $d)
-                        <td>{{ number_format($month_summary['dealers'][$d['id']]['total_payments'], 2) }}</td>
+                        <td>{{ $fmtAmt($month_summary['dealers'][$d['id']]['total_payments']) }}</td>
                     @endforeach
-                    <td>{{ number_format($month_summary['others']['total_payments'], 2) }}</td>
-                    <td>{{ number_format($month_summary['totals']['total_payments'], 2) }}</td>
+                    <td>{{ $fmtAmt($month_summary['others']['total_payments']) }}</td>
+                    <td>{{ $fmtAmt($month_summary['totals']['total_payments']) }}</td>
                 </tr>
                 <tr class="row-closing">
                     <td colspan="2" style="text-align:right;font-size:7.5pt;">MONTH CLOSING BAL</td>
                     @foreach($dealers as $d)
-                        <td style="font-size:7.5pt;">{{ number_format($month_summary['dealers'][$d['id']]['month_closing_balance'], 2) }}</td>
+                        <td style="font-size:7.5pt;">{{ $fmtAmt($month_summary['dealers'][$d['id']]['month_closing_balance']) }}</td>
                     @endforeach
-                    <td style="font-size:7.5pt;">{{ number_format($month_summary['others']['month_closing_balance'], 2) }}</td>
-                    <td style="font-size:7.8pt;font-weight:bold;background-color:#ffe4e6;color:#be123c;">{{ number_format($month_summary['totals']['month_closing_balance'], 2) }}</td>
+                    <td style="font-size:7.5pt;">{{ $fmtAmt($month_summary['others']['month_closing_balance']) }}</td>
+                    <td style="font-size:7.8pt;font-weight:bold;background-color:#ffe4e6;color:#be123c;">{{ $fmtAmt($month_summary['totals']['month_closing_balance']) }}</td>
                 </tr>
             </tbody>
         </table>
@@ -643,11 +654,11 @@
                             <td style="text-align:left;">{{ $pb['name'] }} ({{ $pb['sku'] }})</td>
                             <td style="text-align:center;">{{ $pb['unit'] }}</td>
                             <td style="text-align:center;">{{ number_format($pb['dealer_quantity'] ?? $pb['total_quantity']) }}</td>
-                            <td style="text-align:right;">₹{{ number_format($pb['dealer_amount'] ?? $pb['total_amount'], 2) }}</td>
+                            <td style="text-align:right;">₹{{ $fmtAmt($pb['dealer_amount'] ?? $pb['total_amount']) }}</td>
                             <td style="text-align:center;">{{ number_format($pb['others_quantity'] ?? 0) }}</td>
-                            <td style="text-align:right;">₹{{ number_format($pb['others_amount'] ?? 0, 2) }}</td>
+                            <td style="text-align:right;">₹{{ $fmtAmt($pb['others_amount'] ?? 0) }}</td>
                             <td style="text-align:center;font-weight:bold;">{{ number_format($pb['total_quantity']) }}</td>
-                            <td style="text-align:right;font-weight:bold;">₹{{ number_format($pb['total_amount'], 2) }}</td>
+                            <td style="text-align:right;font-weight:bold;">₹{{ $fmtAmt($pb['total_amount']) }}</td>
                         </tr>
                     @endforeach
                 </tbody>

@@ -137,6 +137,17 @@
     </style>
 </head>
 <body>
+@php
+    $showDecimalsFlag = !empty($show_decimals);
+    $fmtAmt = function ($val) use ($showDecimalsFlag): string {
+        $v = round((float) $val, 2);
+        if (abs($v) < 0.005) {
+            $v = 0.0;
+        }
+        $formatted = number_format($v, 2);
+        return $showDecimalsFlag ? $formatted : (str_contains($formatted, '.') ? rtrim(rtrim($formatted, '0'), '.') : $formatted);
+    };
+@endphp
 
     <div class="header">
         <table class="header-table">
@@ -167,7 +178,7 @@
             <td style="width: 50%; padding-left: 6px;">
                 <div class="summary-card">
                     <div class="summary-card-label">Total Amount</div>
-                    <div class="summary-card-val">₹{{ number_format($grand_total_amount, 2) }}</div>
+                    <div class="summary-card-val">₹{{ $fmtAmt($grand_total_amount) }}</div>
                 </div>
             </td>
         </tr>
@@ -189,7 +200,7 @@
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td class="text-center">{{ $row['formatted_date'] }} ({{ $row['day_name'] }})</td>
                     <td class="text-right">{{ number_format($row['bottle_count']) }}</td>
-                    <td class="text-right">₹{{ number_format($row['amount'], 2) }}</td>
+                    <td class="text-right">₹{{ $fmtAmt($row['amount']) }}</td>
                 </tr>
             @empty
                 <tr>
@@ -203,7 +214,7 @@
             <tr class="total-row">
                 <td colspan="2" class="text-center" style="letter-spacing: 0.5px;">TOTAL</td>
                 <td class="text-right">{{ number_format($total_bottle_count) }}</td>
-                <td class="text-right">₹{{ number_format($grand_total_amount, 2) }}</td>
+                <td class="text-right">₹{{ $fmtAmt($grand_total_amount) }}</td>
             </tr>
         </tfoot>
     </table>

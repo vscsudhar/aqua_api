@@ -197,6 +197,17 @@
     </style>
 </head>
 <body>
+@php
+    $showDecimalsFlag = !empty($show_decimals);
+    $fmtAmt = function ($val) use ($showDecimalsFlag): string {
+        $v = round((float) $val, 2);
+        if (abs($v) < 0.005) {
+            $v = 0.0;
+        }
+        $formatted = number_format($v, 2);
+        return $showDecimalsFlag ? $formatted : (str_contains($formatted, '.') ? rtrim(rtrim($formatted, '0'), '.') : $formatted);
+    };
+@endphp
 
     <!-- Header Section -->
     <div class="header">
@@ -266,10 +277,10 @@
                                     <td class="col-date">{{ $r['day'] }}</td>
                                     @foreach($meta['product_keys'] as $pk)
                                         <td>{{ ($r['quantities'][$pk] ?? 0) > 0 ? number_format($r['quantities'][$pk], 0) : '-' }}</td>
-                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? number_format($r['products'][$pk], 0) : '-' }}</td>
+                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? $fmtAmt($r['products'][$pk]) : '-' }}</td>
                                     @endforeach
                                     <td class="col-total">{{ ($r['total_quantity'] ?? 0) > 0 ? number_format($r['total_quantity'], 0) : '-' }}</td>
-                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? number_format($r['total_amount'], 0) : '-' }}</td>
+                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? $fmtAmt($r['total_amount']) : '-' }}</td>
                                 </tr>
                             @endforeach
                             <!-- Monthly Total Row -->
@@ -277,10 +288,10 @@
                                 <td class="col-date">Total</td>
                                 @foreach($meta['product_keys'] as $pk)
                                     <td>{{ number_format($dealer_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
-                                    <td>{{ number_format($dealer_table['monthly_totals'][$pk] ?? 0, 0) }}</td>
+                                    <td>{{ $fmtAmt($dealer_table['monthly_totals'][$pk] ?? 0) }}</td>
                                 @endforeach
                                 <td class="col-total">{{ number_format($dealer_table['grand_qty_total'] ?? 0, 0) }}</td>
-                                <td class="col-total">&#8377; {{ number_format($dealer_table['grand_total'], 0) }}</td>
+                                <td class="col-total">&#8377; {{ $fmtAmt($dealer_table['grand_total']) }}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -330,10 +341,10 @@
                                     <td class="col-date">{{ $r['day'] }}</td>
                                     @foreach($meta['product_keys'] as $pk)
                                         <td>{{ ($r['quantities'][$pk] ?? 0) > 0 ? number_format($r['quantities'][$pk], 0) : '-' }}</td>
-                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? number_format($r['products'][$pk], 0) : '-' }}</td>
+                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? $fmtAmt($r['products'][$pk]) : '-' }}</td>
                                     @endforeach
                                     <td class="col-total">{{ ($r['total_quantity'] ?? 0) > 0 ? number_format($r['total_quantity'], 0) : '-' }}</td>
-                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? number_format($r['total_amount'], 0) : '-' }}</td>
+                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? $fmtAmt($r['total_amount']) : '-' }}</td>
                                 </tr>
                             @endforeach
                             <!-- Monthly Total Row -->
@@ -341,10 +352,10 @@
                                 <td class="col-date">Total</td>
                                 @foreach($meta['product_keys'] as $pk)
                                     <td>{{ number_format($supplier_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
-                                    <td>{{ number_format($supplier_table['monthly_totals'][$pk] ?? 0, 0) }}</td>
+                                    <td>{{ $fmtAmt($supplier_table['monthly_totals'][$pk] ?? 0) }}</td>
                                 @endforeach
                                 <td class="col-total">{{ number_format($supplier_table['grand_qty_total'] ?? 0, 0) }}</td>
-                                <td class="col-total">&#8377; {{ number_format($supplier_table['grand_total'], 0) }}</td>
+                                <td class="col-total">&#8377; {{ $fmtAmt($supplier_table['grand_total']) }}</td>
                             </tr>
                         </tbody>
                     </table>

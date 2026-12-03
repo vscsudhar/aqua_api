@@ -744,12 +744,13 @@ class BottleLedgerService
     /**
      * Generate PDF view for Bottle Ledger in A4 landscape.
      */
-    public function generatePdf(int $companyId, int $year, int $month)
+    public function generatePdf(int $companyId, int $year, int $month, bool $showDecimals = false)
     {
         $company = Company::find($companyId);
         $data = $this->getMonthlyLedger($companyId, $year, $month);
 
         $data['meta']['company_logo'] = $this->getPdfLogoBase64($company);
+        $data['show_decimals'] = $showDecimals;
 
         $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $data);
         $pdf->setPaper('a4', 'landscape');
@@ -929,9 +930,10 @@ class BottleLedgerService
     /**
      * Generate PDF view for Others Statement in A4 portrait.
      */
-    public function generateOthersStatementPdf(int $companyId, int $year, int $month)
+    public function generateOthersStatementPdf(int $companyId, int $year, int $month, bool $showDecimals = false)
     {
         $data = $this->getOthersStatement($companyId, $year, $month);
+        $data['show_decimals'] = $showDecimals;
 
         $pdf = Pdf::loadView('reports.bottle_others_statement_pdf', $data);
         $pdf->setPaper('a4', 'portrait');

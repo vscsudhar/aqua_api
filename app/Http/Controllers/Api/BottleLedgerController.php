@@ -77,8 +77,9 @@ class BottleLedgerController extends Controller
         $now = Carbon::now('Asia/Kolkata');
         $year = (int) $request->input('year', $now->year);
         $month = (int) $request->input('month', $now->month);
+        $showDecimals = $request->boolean('show_decimals', false);
 
-        $pdf = $this->bottleLedgerService->generatePdf($companyId, $year, $month);
+        $pdf = $this->bottleLedgerService->generatePdf($companyId, $year, $month, $showDecimals);
         $filename = sprintf('bottle_ledger_%04d_%02d.pdf', $year, $month);
 
         return $pdf->download($filename);
@@ -190,8 +191,9 @@ class BottleLedgerController extends Controller
         $now = Carbon::now('Asia/Kolkata');
         $year = (int) $request->input('year', $now->year);
         $month = (int) $request->input('month', $now->month);
+        $showDecimals = $request->boolean('show_decimals', false);
 
-        $pdf = $this->bottleLedgerService->generateOthersStatementPdf($companyId, $year, $month);
+        $pdf = $this->bottleLedgerService->generateOthersStatementPdf($companyId, $year, $month, $showDecimals);
         $filename = sprintf('bottle_others_statement_%04d_%02d.pdf', $year, $month);
 
         return $pdf->download($filename);
