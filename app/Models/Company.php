@@ -37,7 +37,16 @@ class Company extends Model
         'expires_at' => 'date',
     ];
 
-    protected $appends = ['logo_url'];
+    protected $appends = ['logo_url', 'renewal_date'];
+
+    public function getRenewalDateAttribute(): ?string
+    {
+        if ($this->expires_at === null) {
+            return null;
+        }
+
+        return $this->expires_at->copy()->addDay()->toDateString();
+    }
 
     public function getLogoUrlAttribute(): ?string
     {
