@@ -747,17 +747,77 @@ class DealerLedgerReportTest extends TestCase
         $this->assertEquals(300.00, (float) $p1Dealer1['total_filling']);
         $this->assertEquals(300.00, (float) $p1Dealer1['total_payments']);
 
-        // 6. Re-creating on the same soft-deleted date must succeed without 500 unique violation
-        $recreateRes = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+        // 6. Multiple Retail entries on the same date (create 3 independent entries)
+        $e1 = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 5,
+            'filling_amount' => 500.00,
+            'payments_received' => 500.00,
+            'notes' => 'Morning 10am',
+        ])->assertStatus(200)->json('data');
+
+        $e2 = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 8,
+            'filling_amount' => 800.00,
+            'payments_received' => 800.00,
+            'notes' => 'Noon 12:30pm',
+        ])->assertStatus(200)->json('data');
+
+        $e3 = $this->postJson('/api/v1/reports/dealer-ledger/others', [
             'transaction_date' => '2026-10-05',
             'cane_quantity' => 3,
-            'filling_amount' => 90.00,
-            'payments_received' => 90.00,
-            'notes' => 'Recreated after delete',
-        ])->assertStatus(200);
-        $this->assertEquals($othersId, $recreateRes->json('data.id'));
+            'filling_amount' => 350.00,
+            'payments_received' => 300.00,
+            'notes' => 'Afternoon 3pm',
+        ])->assertStatus(200)->json('data');
 
-        // 7. A second company creating an Others entry on the same date must also succeed without 500
+        // Distinct DB IDs; none overwrote another
+        $this->assertNotEquals($e1['id'], $e2['id']);
+        $this->assertNotEquals($e2['id'], $e3['id']);
+
+        $matrixMulti = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')->assertStatus(200);
+        $day5Multi = collect($matrixMulti->json('data.dates'))->firstWhere('day', 5)['others'];
+        $this->assertEquals(3, $day5Multi['entries_count']);
+        $this->assertCount(3, $day5Multi['entries']);
+        $this->assertEquals(16, $day5Multi['cane_qty']); // 5 + 8 + 3
+        $this->assertEquals(1650.00, (float) $day5Multi['filling_amount']); // 500 + 800 + 350
+        $this->assertEquals(1600.00, (float) $day5Multi['payments_received']); // 500 + 800 + 300
+
+        // 7. Edit ONLY the second entry (#2); #1 and #3 must remain unchanged
+        $this->putJson("/api/v1/reports/dealer-ledger/others/{$e2['id']}", [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 10,
+            'filling_amount' => 900.00,
+            'payments_received' => 900.00,
+            'notes' => 'Noon updated',
+        ])->assertStatus(200);
+
+        $matrixAfterE2Edit = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')->assertStatus(200);
+        $entriesAfterEdit = collect(collect($matrixAfterE2Edit->json('data.dates'))->firstWhere('day', 5)['others']['entries'])->keyBy('id');
+        $this->assertEquals(500.00, (float) $entriesAfterEdit[$e1['id']]['filling_amount']);
+        $this->assertEquals(900.00, (float) $entriesAfterEdit[$e2['id']]['filling_amount']);
+        $this->assertEquals(350.00, (float) $entriesAfterEdit[$e3['id']]['filling_amount']);
+
+        // 8. Delete ONLY the first entry (#1); #2 and #3 remain, then add #4 on same date
+        $this->deleteJson("/api/v1/reports/dealer-ledger/others/{$e1['id']}")->assertStatus(200);
+        $e4 = $this->postJson('/api/v1/reports/dealer-ledger/others', [
+            'transaction_date' => '2026-10-05',
+            'cane_quantity' => 6,
+            'filling_amount' => 600.00,
+            'payments_received' => 600.00,
+            'notes' => 'Evening 5pm',
+        ])->assertStatus(200)->json('data');
+        $this->assertNotEquals($e1['id'], $e4['id']);
+
+        $matrixFinal = $this->getJson('/api/v1/reports/dealer-ledger?year=2026&month=10')->assertStatus(200);
+        $day5Final = collect($matrixFinal->json('data.dates'))->firstWhere('day', 5)['others'];
+        $this->assertEquals(3, $day5Final['entries_count']); // e2, e3, e4
+        $this->assertEquals(1850.00, (float) $day5Final['filling_amount']); // 900 + 350 + 600
+        $this->assertEquals(1800.00, (float) $day5Final['payments_received']); // 900 + 300 + 600
+        $this->assertEquals(50.00, (float) $matrixFinal->json('data.period1_summary.others.closing_balance'));
+
+        // 9. A second company creating an Others entry on the same date must remain isolated
         $companyB = \App\Models\Company::create([
             'name' => 'Retail Co B',
             'company_code' => 'RET-B',

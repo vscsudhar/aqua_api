@@ -257,10 +257,13 @@ class DealerLedgerReportService
             ->whereBetween('payment_date', [$startDate->toDateString(), $endDate->toDateString()])
             ->get();
 
-        // Fetch daily others transactions
+        // Fetch daily others transactions (supports multiple independent entries per date)
         $othersEntries = DailyOtherTransaction::whereBetween('transaction_date', [$startDate->toDateString(), $endDate->toDateString()])
+            ->orderBy('transaction_date')
+            ->orderBy('created_at')
+            ->orderBy('id')
             ->get()
-            ->keyBy(fn ($o) => Carbon::parse($o->transaction_date)->toDateString());
+            ->groupBy(fn ($o) => Carbon::parse($o->transaction_date)->toDateString());
 
         // Group supplies by date and dealer
         $dailySupplies = [];
@@ -394,6 +397,7 @@ class DealerLedgerReportService
                 'dealers' => [],
                 'others' => [
                     'id' => null,
+                    'entries_count' => 0,
                     'cane_qty' => 0,
                     'filling_amount' => 0.0,
                     'payments_received' => 0.0,
@@ -403,6 +407,7 @@ class DealerLedgerReportService
                     'payment_other' => 0.0,
                     'payment_breakdown' => [],
                     'notes' => null,
+                    'entries' => [],
                 ],
                 'totals' => [
                     'cane_qty' => 0,
@@ -416,28 +421,61 @@ class DealerLedgerReportService
                 ],
             ];
 
-            // Others entry for this day
-            if (isset($othersEntries[$dateKey])) {
-                $otherRec = $othersEntries[$dateKey];
-                $otherPayments = (float) $otherRec->payments_received;
+            // Others entries for this day (aggregate all active entries on $dateKey)
+            if (isset($othersEntries[$dateKey]) && $othersEntries[$dateKey]->isNotEmpty()) {
+                $dayOthersList = $othersEntries[$dateKey];
+                $sumCaneQty = 0;
+                $sumFilling = 0.0;
+                $sumPayments = 0.0;
+                $notesList = [];
+                $entryItems = [];
+
+                foreach ($dayOthersList as $otherRec) {
+                    $cQty = (int) $otherRec->cane_quantity;
+                    $fAmt = (float) $otherRec->filling_amount;
+                    $pAmt = (float) $otherRec->payments_received;
+
+                    $sumCaneQty += $cQty;
+                    $sumFilling += $fAmt;
+                    $sumPayments += $pAmt;
+                    if (! empty(trim((string) $otherRec->notes))) {
+                        $notesList[] = trim((string) $otherRec->notes);
+                    }
+
+                    $entryItems[] = [
+                        'id' => (int) $otherRec->id,
+                        'transaction_date' => Carbon::parse($otherRec->transaction_date)->toDateString(),
+                        'cane_qty' => $cQty,
+                        'filling_amount' => round($fAmt, 2),
+                        'payments_received' => round($pAmt, 2),
+                        'notes' => $otherRec->notes,
+                        'created_at' => $otherRec->created_at?->toIso8601String(),
+                    ];
+                }
+
+                $sumFilling = round($sumFilling, 2);
+                $sumPayments = round($sumPayments, 2);
+
                 $dayRow['others'] = [
-                    'id' => (int) $otherRec->id,
-                    'cane_qty' => (int) $otherRec->cane_quantity,
-                    'filling_amount' => (float) $otherRec->filling_amount,
-                    'payments_received' => $otherPayments,
-                    'payment_cash' => $otherPayments,
+                    'id' => (int) $dayOthersList->first()->id,
+                    'entries_count' => $dayOthersList->count(),
+                    'cane_qty' => $sumCaneQty,
+                    'filling_amount' => $sumFilling,
+                    'payments_received' => $sumPayments,
+                    'payment_cash' => $sumPayments,
                     'payment_upi' => 0.0,
                     'payment_card' => 0.0,
                     'payment_other' => 0.0,
-                    'payment_breakdown' => $otherPayments > 0.001 ? [
-                        ['method' => 'Cash', 'amount' => round($otherPayments, 2), 'color' => '#15803d']
+                    'payment_breakdown' => $sumPayments > 0.001 ? [
+                        ['method' => 'Cash', 'amount' => $sumPayments, 'color' => '#15803d']
                     ] : [],
-                    'notes' => $otherRec->notes,
+                    'notes' => ! empty($notesList) ? implode('; ', $notesList) : null,
+                    'entries' => $entryItems,
                 ];
                 $dayRow['totals']['cane_qty'] += $dayRow['others']['cane_qty'];
                 $dayRow['totals']['filling_amount'] += $dayRow['others']['filling_amount'];
                 $dayRow['totals']['payments_received'] += $dayRow['others']['payments_received'];
-                $dayRow['totals']['payment_cash'] += $otherPayments;
+                $dayRow['totals']['payment_cash'] += $sumPayments;
             }
 
             // Dealer entries for this day
@@ -756,33 +794,14 @@ class DealerLedgerReportService
     /**
      * Upserts a daily "Others" transaction.
      */
+    /**
+     * Always creates a brand-new daily "Others" transaction record (allows multiple entries per date).
+     */
     public function upsertOtherTransaction(array $data, ?int $userId = null): DailyOtherTransaction
     {
         $date = Carbon::parse($data['transaction_date'])->toDateString();
         $day = Carbon::parse($date)->day;
         $period = $day <= 15 ? 1 : 2;
-
-        // Check including soft-deleted rows (company-scoped via BelongsToCompany) to avoid unique key 500 errors
-        $existing = DailyOtherTransaction::withTrashed()
-            ->whereDate('transaction_date', $date)
-            ->first();
-
-        if ($existing) {
-            if ($existing->trashed()) {
-                $existing->restore();
-            }
-            $existing->update([
-                'transaction_date' => $date,
-                'period' => $period,
-                'cane_quantity' => (int) ($data['cane_quantity'] ?? 0),
-                'filling_amount' => round((float) ($data['filling_amount'] ?? 0.0), 2),
-                'payments_received' => round((float) ($data['payments_received'] ?? 0.0), 2),
-                'notes' => $data['notes'] ?? null,
-                'updated_by' => $userId,
-            ]);
-
-            return $existing->fresh(['creator:id,name', 'updater:id,name']);
-        }
 
         return DailyOtherTransaction::create([
             'transaction_date' => $date,
@@ -797,7 +816,7 @@ class DealerLedgerReportService
     }
 
     /**
-     * Updates an existing daily "Others" transaction by ID.
+     * Updates an existing daily "Others" transaction by its unique ID only.
      */
     public function updateOtherTransaction(int $id, array $data, ?int $userId = null): DailyOtherTransaction
     {
@@ -807,22 +826,6 @@ class DealerLedgerReportService
             : Carbon::parse($record->transaction_date)->toDateString();
         $day = Carbon::parse($date)->day;
         $period = $day <= 15 ? 1 : 2;
-
-        // If moving to a date that only has a soft-deleted record, remove the trashed row to avoid unique key conflict
-        $conflict = DailyOtherTransaction::withTrashed()
-            ->whereDate('transaction_date', $date)
-            ->where('id', '!=', $record->id)
-            ->first();
-
-        if ($conflict) {
-            if ($conflict->trashed()) {
-                $conflict->forceDelete();
-            } else {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'transaction_date' => ["An Others (Retail) entry already exists for {$date}."],
-                ]);
-            }
-        }
 
         $record->update([
             'transaction_date' => $date,

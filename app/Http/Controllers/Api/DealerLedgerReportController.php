@@ -54,9 +54,17 @@ class DealerLedgerReportController extends Controller
         $startDate = Carbon::createFromDate($year, $month, 1, 'Asia/Kolkata')->startOfDay();
         $endDate = $startDate->copy()->endOfMonth()->startOfDay();
 
-        $others = DailyOtherTransaction::with(['creator:id,name', 'updater:id,name'])
-            ->whereBetween('transaction_date', [$startDate->toDateString(), $endDate->toDateString()])
-            ->orderBy('transaction_date')
+        $query = DailyOtherTransaction::with(['creator:id,name', 'updater:id,name']);
+
+        if ($request->filled('date')) {
+            $query->whereDate('transaction_date', Carbon::parse($request->input('date'))->toDateString());
+        } else {
+            $query->whereBetween('transaction_date', [$startDate->toDateString(), $endDate->toDateString()]);
+        }
+
+        $others = $query->orderBy('transaction_date')
+            ->orderBy('created_at')
+            ->orderBy('id')
             ->get();
 
         return response()->json([
