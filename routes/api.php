@@ -224,6 +224,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('dealers/{id}/toggle-status', [DealerController::class, 'toggleStatus']);
         Route::get('dealers/{id}/ledger', [DealerController::class, 'ledger']);
         Route::get('dealers/{id}/statement', [DealerController::class, 'statement']);
+        Route::get('dealers/{id}/statement/pdf', [DealerController::class, 'statementPdf']);
         Route::get('dealers/{id}/prices', [DealerPriceController::class, 'index']);
         Route::post('dealers/{id}/prices', [DealerPriceController::class, 'store']);
         Route::delete('dealers/{id}/prices/{priceId}', [DealerPriceController::class, 'destroy']);

@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dealer\DealerRequest;
 use App\Http\Resources\DealerResource;
+use App\Models\Company;
 use App\Models\Dealer;
 use App\Models\DealerLedgerEntry;
 use App\Traits\ApiResponseTrait;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class DealerController extends Controller
 {
@@ -191,25 +194,95 @@ class DealerController extends Controller
             return $this->errorResponse('Dealer not found.', 404);
         }
 
-        if ($request->filled('month') && $request->filled('year')) {
+        try {
+            $statementData = $this->buildStatementData($dealer, $request);
+        } catch (\InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        }
+
+        return $this->successResponse($statementData, 'Dealer statement generated successfully.');
+    }
+
+    /**
+     * Export A4 Portrait PDF for Dealer Account Statement.
+     */
+    public function statementPdf(int $id, Request $request)
+    {
+        $dealer = Dealer::find($id);
+
+        if (! $dealer) {
+            return $this->errorResponse('Dealer not found.', 404);
+        }
+
+        try {
+            $statementData = $this->buildStatementData($dealer, $request);
+        } catch (\InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        }
+
+        $company = $dealer->company_id ? Company::find($dealer->company_id) : null;
+        $logoPath = null;
+        if ($company && $company->logo_path && Storage::disk('public')->exists($company->logo_path)) {
+            $logoPath = Storage::disk('public')->path($company->logo_path);
+        } elseif (! empty($statementData['company']['logo_path']) && Storage::disk('public')->exists($statementData['company']['logo_path'])) {
+            $logoPath = Storage::disk('public')->path($statementData['company']['logo_path']);
+        }
+
+        $statementData['company_logo'] = $logoPath;
+        $statementData['generated_at'] = \Carbon\Carbon::now('Asia/Kolkata')->format('d-m-Y h:i A');
+
+        $pdf = Pdf::loadView('reports.dealer_statement_pdf', $statementData);
+        $pdf->setPaper('a4', 'portrait');
+        $pdf->setOption([
+            'isRemoteEnabled' => true,
+            'isHtml5ParserEnabled' => true,
+            'chroot' => [public_path(), base_path(), storage_path()],
+            'defaultFont' => 'Noto Sans',
+        ]);
+
+        $startStr = str_replace('-', '', $statementData['period']['start_date'] ?? '');
+        $endStr = str_replace('-', '', $statementData['period']['end_date'] ?? '');
+        $code = preg_replace('/[^A-Za-z0-9_-]/', '_', $dealer->code ?: ('DEALER_' . $dealer->id));
+        $fileName = "Dealer_Statement_{$code}_{$startStr}_{$endStr}.pdf";
+
+        return $pdf->download($fileName);
+    }
+
+    /**
+     * Build complete Dealer Statement payload for a date range or month/year.
+     */
+    private function buildStatementData(Dealer $dealer, Request $request): array
+    {
+        $id = $dealer->id;
+        $now = \Carbon\Carbon::now('Asia/Kolkata');
+
+        if ($request->filled('start_date') || $request->filled('end_date')) {
+            $rawStart = $request->query('start_date');
+            $rawEnd = $request->query('end_date');
+
+            $cEnd = $rawEnd ? \Carbon\Carbon::parse($rawEnd, 'Asia/Kolkata') : $now->copy();
+            $cStart = $rawStart
+                ? \Carbon\Carbon::parse($rawStart, 'Asia/Kolkata')
+                : $cEnd->copy()->startOfMonth();
+
+            if ($cStart->gt($cEnd)) {
+                throw new \InvalidArgumentException('From Date cannot be greater than To Date.');
+            }
+
+            $startDate = $cStart->toDateString();
+            $endDate = $cEnd->toDateString();
+            $selYear = (int) $cStart->year;
+            $selMonth = (int) $cStart->month;
+        } elseif ($request->filled('month') && $request->filled('year')) {
             $selYear = (int) $request->query('year');
             $selMonth = (int) $request->query('month');
             $startDate = \Carbon\Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->startOfMonth()->toDateString();
             $endDate = \Carbon\Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->endOfMonth()->toDateString();
         } else {
-            $startDate = $request->query('start_date');
-            $endDate = $request->query('end_date');
-            if ($startDate) {
-                $cStart = \Carbon\Carbon::parse($startDate);
-                $selYear = (int) $cStart->year;
-                $selMonth = (int) $cStart->month;
-            } else {
-                $now = \Carbon\Carbon::now('Asia/Kolkata');
-                $selYear = (int) $now->year;
-                $selMonth = (int) $now->month;
-                $startDate = $now->copy()->startOfMonth()->toDateString();
-                $endDate = $now->copy()->endOfMonth()->toDateString();
-            }
+            $selYear = (int) $now->year;
+            $selMonth = (int) $now->month;
+            $startDate = $now->copy()->startOfMonth()->toDateString();
+            $endDate = $now->toDateString();
         }
 
         // Base opening balance of dealer
@@ -219,7 +292,7 @@ class DealerController extends Controller
         $effectiveOpeningBalance = $baseOpening;
         if ($startDate) {
             $priorDiff = DealerLedgerEntry::where('dealer_id', $id)
-                ->where('entry_date', '<', $startDate)
+                ->whereDate('entry_date', '<', $startDate)
                 ->where('entry_type', '!=', 'opening_balance')
                 ->where('narration', 'not like', '%Invoice%')
                 ->where('narration', 'not like', '%Inv %')
@@ -232,10 +305,10 @@ class DealerController extends Controller
             ->where('narration', 'not like', '%Invoice%')
             ->where('narration', 'not like', '%Inv %');
         if ($startDate) {
-            $query->where('entry_date', '>=', $startDate);
+            $query->whereDate('entry_date', '>=', $startDate);
         }
         if ($endDate) {
-            $query->where('entry_date', '<=', $endDate);
+            $query->whereDate('entry_date', '<=', $endDate);
         }
 
         $entries = $query->orderBy('entry_date', 'asc')
@@ -539,9 +612,12 @@ class DealerController extends Controller
             'upi' => round($totalUpi, 2),
         ];
 
-        $companySetting = \App\Models\CompanySetting::first();
+        $companySetting = \App\Models\CompanySetting::when($companyId, function ($q) use ($companyId) {
+            $q->where('company_id', $companyId);
+        })->first() ?? \App\Models\CompanySetting::first();
+        $companyModel = $companyId ? Company::find($companyId) : null;
 
-        return $this->successResponse([
+        return [
             'dealer' => [
                 'id' => $dealer->id,
                 'name' => $dealer->name,
@@ -553,14 +629,14 @@ class DealerController extends Controller
                 'gstin' => $dealer->gstin,
                 'pan' => $dealer->pan,
             ],
-            'company' => $companySetting ? [
-                'name' => $companySetting->company_name ?? 'DockRent',
-                'tagline' => $companySetting->tagline,
-                'phone' => $companySetting->phone,
-                'email' => $companySetting->email,
-                'address' => $companySetting->address,
-                'gstin' => $companySetting->gstin,
-                'logo_path' => $companySetting->logo_path,
+            'company' => ($companySetting || $companyModel) ? [
+                'name' => $companySetting?->company_name ?? $companyModel?->name ?? 'Marina Aqua',
+                'tagline' => $companySetting?->tagline,
+                'phone' => $companySetting?->phone ?? $companyModel?->phone,
+                'email' => $companySetting?->email ?? $companyModel?->email,
+                'address' => $companySetting?->address ?? $companyModel?->address,
+                'gstin' => $companySetting?->gstin ?? $companyModel?->gstin,
+                'logo_path' => $companySetting?->logo_path ?? $companyModel?->logo_path,
             ] : null,
             'period' => [
                 'start_date' => $startDate,
@@ -592,6 +668,6 @@ class DealerController extends Controller
             'products' => array_values($productsMap),
             'monthly_ledger' => $monthlyLedgerRows,
             'monthly_totals' => $monthlyTotals,
-        ], 'Dealer statement generated successfully.');
+        ];
     }
 }
