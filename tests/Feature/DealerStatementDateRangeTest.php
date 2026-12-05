@@ -166,13 +166,30 @@ class DealerStatementDateRangeTest extends TestCase
 
     public function test_statement_pdf_endpoint_returns_a4_pdf_for_selected_date_range(): void
     {
-        $response = $this->actingAs($this->user, 'sanctum')
-            ->get("/api/v1/dealers/{$this->dealer->id}/statement/pdf?start_date=2026-12-01&end_date=2026-12-03");
+        $monthlyResponse = $this->actingAs($this->user, 'sanctum')
+            ->get("/api/v1/dealers/{$this->dealer->id}/statement/pdf?start_date=2026-12-01&end_date=2026-12-03&view_type=monthly");
 
-        $response->assertStatus(200);
+        $monthlyResponse->assertStatus(200);
         $this->assertStringContainsString(
             'application/pdf',
-            (string) $response->headers->get('content-type')
+            (string) $monthlyResponse->headers->get('content-type')
+        );
+        $this->assertStringContainsString(
+            'Dealer_Monthly_Statement_',
+            (string) $monthlyResponse->headers->get('content-disposition')
+        );
+
+        $detailsResponse = $this->actingAs($this->user, 'sanctum')
+            ->get("/api/v1/dealers/{$this->dealer->id}/statement/pdf?start_date=2026-12-01&end_date=2026-12-03&view_type=details");
+
+        $detailsResponse->assertStatus(200);
+        $this->assertStringContainsString(
+            'application/pdf',
+            (string) $detailsResponse->headers->get('content-type')
+        );
+        $this->assertStringContainsString(
+            'Dealer_Transaction_Details_',
+            (string) $detailsResponse->headers->get('content-disposition')
         );
     }
 }

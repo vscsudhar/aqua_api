@@ -231,7 +231,11 @@ class DealerController extends Controller
         $statementData['company_logo'] = $logoPath;
         $statementData['generated_at'] = \Carbon\Carbon::now('Asia/Kolkata')->format('d-m-Y h:i A');
 
-        $pdf = Pdf::loadView('reports.dealer_statement_pdf', $statementData);
+        $viewType = strtolower(trim((string) $request->query('view_type', 'monthly')));
+        $isDetailsView = $viewType === 'details';
+        $viewName = $isDetailsView ? 'reports.dealer_statement_pdf' : 'reports.dealer_monthly_statement_pdf';
+
+        $pdf = Pdf::loadView($viewName, $statementData);
         $pdf->setPaper('a4', 'portrait');
         $pdf->setOption([
             'isRemoteEnabled' => true,
@@ -243,7 +247,8 @@ class DealerController extends Controller
         $startStr = str_replace('-', '', $statementData['period']['start_date'] ?? '');
         $endStr = str_replace('-', '', $statementData['period']['end_date'] ?? '');
         $code = preg_replace('/[^A-Za-z0-9_-]/', '_', $dealer->code ?: ('DEALER_' . $dealer->id));
-        $fileName = "Dealer_Statement_{$code}_{$startStr}_{$endStr}.pdf";
+        $prefix = $isDetailsView ? 'Dealer_Transaction_Details' : 'Dealer_Monthly_Statement';
+        $fileName = "{$prefix}_{$code}_{$startStr}_{$endStr}.pdf";
 
         return $pdf->download($fileName);
     }
