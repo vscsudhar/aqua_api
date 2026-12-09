@@ -6,7 +6,13 @@
     <style>
         @page {
             size: A4 landscape;
-            margin: 8mm 6mm 8mm 6mm;
+            margin: 7mm 6mm 10mm 6mm;
+            @bottom-right {
+                content: "Page " counter(page) " of " counter(pages);
+                font-family: 'Noto Sans', sans-serif;
+                font-size: 6.5pt;
+                color: #64748b;
+            }
         }
         @font-face {
             font-family: 'Noto Sans';
@@ -30,10 +36,11 @@
         }
         .header {
             text-align: center;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
             border-bottom: 2px solid #0f3460;
-            padding-bottom: 4px;
+            padding-bottom: 3px;
             position: relative;
+            page-break-after: avoid;
         }
         .header-table {
             width: 100%;
@@ -66,28 +73,31 @@
         
         .tables-wrapper {
             width: 100%;
-            margin-top: 4px;
+            margin-top: 2px;
         }
-        .dual-container {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        .dual-container > tbody > tr > td {
-            vertical-align: top;
-            padding: 0;
-            border: none;
-        }
-        
+
         .table-panel {
             width: 100%;
             border-collapse: collapse;
-            font-size: 6.5pt;
+            font-size: 6.3pt;
+        }
+        .table-panel thead {
+            display: table-header-group;
+        }
+        .table-panel tr {
+            page-break-inside: avoid;
         }
         .table-panel th, .table-panel td {
             border: 0.5pt solid #94a3b8;
-            padding: 2px 1.5px;
+            padding: 1.8px 1.5px;
             text-align: right;
             white-space: nowrap;
+        }
+        .table-panel th.col-gap, .table-panel td.col-gap {
+            width: 6px;
+            border: none !important;
+            background-color: #ffffff !important;
+            padding: 0 !important;
         }
         .table-panel th.col-date, .table-panel td.col-date {
             text-align: center;
@@ -215,7 +225,7 @@
             <tr>
                 <td style="width: 15%; text-align: left;">
                     @if(!empty($meta['company_logo']))
-                        <img src="{{ $meta['company_logo'] }}" style="max-height: 38px; max-width: 120px;" alt="Logo" />
+                        <img src="{{ $meta['company_logo'] }}" style="max-height: 34px; max-width: 120px;" alt="Logo" />
                     @endif
                 </td>
                 <td style="width: 70%; text-align: center;">
@@ -231,136 +241,126 @@
         </table>
     </div>
 
-    <!-- Dual Table Side-by-Side -->
+    <!-- Unified Dual Table Side-by-Side (paginates row-by-row with repeating headers) -->
+    @php
+        $dealerRows = $dealer_table['rows'] ?? [];
+        $supplierRows = $supplier_table['rows'] ?? [];
+        $maxRows = max(count($dealerRows), count($supplierRows));
+        $sideColCount = count($meta['product_keys']) * 2 + 3;
+    @endphp
     <div class="tables-wrapper">
-        <table class="dual-container">
-            <tr>
-                <!-- LEFT TABLE: Dealer Bottle Purchase (Without Refill) -->
-                <td style="width: 49.5%;">
-                    <table class="table-panel">
-                        <thead>
-                            <tr>
-                                <th colspan="{{ count($meta['product_keys']) * 2 + 3 }}" class="th-title">
-                                    LEFT SIDE &ndash; DEALER BOTTLE PURCHASE (WITHOUT REFILL)
-                                </th>
-                            </tr>
-                            <tr>
-                                <th rowspan="2" class="th-col col-date" style="vertical-align: middle;">Date</th>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <th colspan="2" class="th-col">{{ $pk }}</th>
-                                @endforeach
-                                <th colspan="2" class="th-col col-total">Total</th>
-                            </tr>
-                            <tr>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <th class="th-col" style="font-size: 5pt; padding: 1px;">Qty</th>
-                                    <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
-                                @endforeach
-                                <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Qty</th>
-                                <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <!-- Opening Stock Row -->
-                            <tr class="row-opening">
-                                <td class="col-date">Op</td>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <td>{{ number_format($opening_stock[$pk] ?? 0, 0) }}</td>
-                                    <td>-</td>
-                                @endforeach
-                                <td class="col-total">-</td>
-                                <td class="col-total">-</td>
-                            </tr>
-                            <!-- Daily Rows -->
-                            @foreach($dealer_table['rows'] as $r)
-                                <tr class="{{ $loop->even ? 'row-even' : '' }}">
-                                    <td class="col-date">{{ $r['day'] }}</td>
-                                    @foreach($meta['product_keys'] as $pk)
-                                        <td>{{ ($r['quantities'][$pk] ?? 0) > 0 ? number_format($r['quantities'][$pk], 0) : '-' }}</td>
-                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? $fmtAmt($r['products'][$pk]) : '-' }}</td>
-                                    @endforeach
-                                    <td class="col-total">{{ ($r['total_quantity'] ?? 0) > 0 ? number_format($r['total_quantity'], 0) : '-' }}</td>
-                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? $fmtAmt($r['total_amount']) : '-' }}</td>
-                                </tr>
-                            @endforeach
-                            <!-- Monthly Total Row -->
-                            <tr class="row-total">
-                                <td class="col-date">Total</td>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <td>{{ number_format($dealer_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
-                                    <td>{{ $fmtAmt($dealer_table['monthly_totals'][$pk] ?? 0) }}</td>
-                                @endforeach
-                                <td class="col-total">{{ number_format($dealer_table['grand_qty_total'] ?? 0, 0) }}</td>
-                                <td class="col-total">&#8377; {{ $fmtAmt($dealer_table['grand_total']) }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </td>
+        <table class="table-panel">
+            <thead>
+                <tr>
+                    <th colspan="{{ $sideColCount }}" class="th-title">
+                        LEFT SIDE &ndash; DEALER BOTTLE PURCHASE (WITHOUT REFILL)
+                    </th>
+                    <th rowspan="3" class="col-gap"></th>
+                    <th colspan="{{ $sideColCount }}" class="th-title-supplier">
+                        RIGHT SIDE &ndash; SUPPLIER BOTTLE PURCHASE
+                    </th>
+                </tr>
+                <tr>
+                    <th rowspan="2" class="th-col col-date" style="vertical-align: middle;">Date</th>
+                    @foreach($meta['product_keys'] as $pk)
+                        <th colspan="2" class="th-col">{{ $pk }}</th>
+                    @endforeach
+                    <th colspan="2" class="th-col col-total">Total</th>
 
-                <td style="width: 1%;"></td><!-- Divider Spacer -->
+                    <th rowspan="2" class="th-col col-date" style="vertical-align: middle;">Date</th>
+                    @foreach($meta['product_keys'] as $pk)
+                        <th colspan="2" class="th-col">{{ $pk }}</th>
+                    @endforeach
+                    <th colspan="2" class="th-col col-total">Total</th>
+                </tr>
+                <tr>
+                    @foreach($meta['product_keys'] as $pk)
+                        <th class="th-col" style="font-size: 5pt; padding: 1px;">Qty</th>
+                        <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
+                    @endforeach
+                    <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Qty</th>
+                    <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
 
-                <!-- RIGHT TABLE: Supplier Bottle Purchase -->
-                <td style="width: 49.5%;">
-                    <table class="table-panel">
-                        <thead>
-                            <tr>
-                                <th colspan="{{ count($meta['product_keys']) * 2 + 3 }}" class="th-title-supplier">
-                                    RIGHT SIDE &ndash; SUPPLIER BOTTLE PURCHASE
-                                </th>
-                            </tr>
-                            <tr>
-                                <th rowspan="2" class="th-col col-date" style="vertical-align: middle;">Date</th>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <th colspan="2" class="th-col">{{ $pk }}</th>
-                                @endforeach
-                                <th colspan="2" class="th-col col-total">Total</th>
-                            </tr>
-                            <tr>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <th class="th-col" style="font-size: 5pt; padding: 1px;">Qty</th>
-                                    <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
-                                @endforeach
-                                <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Qty</th>
-                                <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <!-- Opening Stock Row -->
-                            <tr class="row-opening">
-                                <td class="col-date">Op</td>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <td>{{ number_format($opening_stock[$pk] ?? 0, 0) }}</td>
-                                    <td>-</td>
-                                @endforeach
-                                <td class="col-total">-</td>
-                                <td class="col-total">-</td>
-                            </tr>
-                            <!-- Daily Rows -->
-                            @foreach($supplier_table['rows'] as $r)
-                                <tr class="{{ $loop->even ? 'row-even' : '' }}">
-                                    <td class="col-date">{{ $r['day'] }}</td>
-                                    @foreach($meta['product_keys'] as $pk)
-                                        <td>{{ ($r['quantities'][$pk] ?? 0) > 0 ? number_format($r['quantities'][$pk], 0) : '-' }}</td>
-                                        <td>{{ ($r['products'][$pk] ?? 0) > 0 ? $fmtAmt($r['products'][$pk]) : '-' }}</td>
-                                    @endforeach
-                                    <td class="col-total">{{ ($r['total_quantity'] ?? 0) > 0 ? number_format($r['total_quantity'], 0) : '-' }}</td>
-                                    <td class="col-total">{{ ($r['total_amount'] ?? 0) > 0 ? $fmtAmt($r['total_amount']) : '-' }}</td>
-                                </tr>
-                            @endforeach
-                            <!-- Monthly Total Row -->
-                            <tr class="row-total">
-                                <td class="col-date">Total</td>
-                                @foreach($meta['product_keys'] as $pk)
-                                    <td>{{ number_format($supplier_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
-                                    <td>{{ $fmtAmt($supplier_table['monthly_totals'][$pk] ?? 0) }}</td>
-                                @endforeach
-                                <td class="col-total">{{ number_format($supplier_table['grand_qty_total'] ?? 0, 0) }}</td>
-                                <td class="col-total">&#8377; {{ $fmtAmt($supplier_table['grand_total']) }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </td>
-            </tr>
+                    @foreach($meta['product_keys'] as $pk)
+                        <th class="th-col" style="font-size: 5pt; padding: 1px;">Qty</th>
+                        <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
+                    @endforeach
+                    <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Qty</th>
+                    <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
+                </tr>
+            </thead>
+            <tbody>
+                <!-- Opening Stock Row -->
+                <tr class="row-opening">
+                    <td class="col-date">Op</td>
+                    @foreach($meta['product_keys'] as $pk)
+                        <td>{{ number_format($opening_stock[$pk] ?? 0, 0) }}</td>
+                        <td>-</td>
+                    @endforeach
+                    <td class="col-total">-</td>
+                    <td class="col-total">-</td>
+
+                    <td class="col-gap"></td>
+
+                    <td class="col-date">Op</td>
+                    @foreach($meta['product_keys'] as $pk)
+                        <td>{{ number_format($opening_stock[$pk] ?? 0, 0) }}</td>
+                        <td>-</td>
+                    @endforeach
+                    <td class="col-total">-</td>
+                    <td class="col-total">-</td>
+                </tr>
+
+                <!-- Daily Rows -->
+                @for($idx = 0; $idx < $maxRows; $idx++)
+                    @php
+                        $dr = $dealerRows[$idx] ?? null;
+                        $sr = $supplierRows[$idx] ?? null;
+                    @endphp
+                    <tr class="{{ $idx % 2 === 1 ? 'row-even' : '' }}">
+                        <!-- Dealer Side -->
+                        <td class="col-date">{{ $dr['day'] ?? '' }}</td>
+                        @foreach($meta['product_keys'] as $pk)
+                            <td>{{ ($dr['quantities'][$pk] ?? 0) > 0 ? number_format($dr['quantities'][$pk], 0) : '-' }}</td>
+                            <td>{{ ($dr['products'][$pk] ?? 0) > 0 ? $fmtAmt($dr['products'][$pk]) : '-' }}</td>
+                        @endforeach
+                        <td class="col-total">{{ ($dr['total_quantity'] ?? 0) > 0 ? number_format($dr['total_quantity'], 0) : '-' }}</td>
+                        <td class="col-total">{{ ($dr['total_amount'] ?? 0) > 0 ? $fmtAmt($dr['total_amount']) : '-' }}</td>
+
+                        <td class="col-gap"></td>
+
+                        <!-- Supplier Side -->
+                        <td class="col-date">{{ $sr['day'] ?? '' }}</td>
+                        @foreach($meta['product_keys'] as $pk)
+                            <td>{{ ($sr['quantities'][$pk] ?? 0) > 0 ? number_format($sr['quantities'][$pk], 0) : '-' }}</td>
+                            <td>{{ ($sr['products'][$pk] ?? 0) > 0 ? $fmtAmt($sr['products'][$pk]) : '-' }}</td>
+                        @endforeach
+                        <td class="col-total">{{ ($sr['total_quantity'] ?? 0) > 0 ? number_format($sr['total_quantity'], 0) : '-' }}</td>
+                        <td class="col-total">{{ ($sr['total_amount'] ?? 0) > 0 ? $fmtAmt($sr['total_amount']) : '-' }}</td>
+                    </tr>
+                @endfor
+
+                <!-- Monthly Total Row -->
+                <tr class="row-total">
+                    <td class="col-date">Total</td>
+                    @foreach($meta['product_keys'] as $pk)
+                        <td>{{ number_format($dealer_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
+                        <td>{{ $fmtAmt($dealer_table['monthly_totals'][$pk] ?? 0) }}</td>
+                    @endforeach
+                    <td class="col-total">{{ number_format($dealer_table['grand_qty_total'] ?? 0, 0) }}</td>
+                    <td class="col-total">&#8377; {{ $fmtAmt($dealer_table['grand_total']) }}</td>
+
+                    <td class="col-gap"></td>
+
+                    <td class="col-date">Total</td>
+                    @foreach($meta['product_keys'] as $pk)
+                        <td>{{ number_format($supplier_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
+                        <td>{{ $fmtAmt($supplier_table['monthly_totals'][$pk] ?? 0) }}</td>
+                    @endforeach
+                    <td class="col-total">{{ number_format($supplier_table['grand_qty_total'] ?? 0, 0) }}</td>
+                    <td class="col-total">&#8377; {{ $fmtAmt($supplier_table['grand_total']) }}</td>
+                </tr>
+            </tbody>
         </table>
     </div>
 
