@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BottleOtherEntry;
+use App\Models\BottleOtherEntryItem;
 use App\Models\Company;
 use App\Models\DamagedProduct;
 use App\Models\DealerSupply;
@@ -161,7 +162,7 @@ class BottleLedgerService
             ->get();
 
         // 5b. Fetch bottle other entries for the month
-        $othersEntries = BottleOtherEntry::with('product')
+        $othersEntries = BottleOtherEntry::with(['product', 'items.product'])
             ->where('company_id', $companyId)
             ->whereBetween('entry_date', [$startDate->toDateString(), $endDate->toDateString()])
             ->get();
@@ -238,22 +239,24 @@ class BottleLedgerService
                 continue;
             }
 
-            $pId = $oth->product_id;
-            $pName = $oth->product?->name ?? '';
-            $pSku = $oth->product?->sku ?? '';
-            $pType = $oth->product?->product_type ?? null;
+            foreach ($oth->resolvedItems() as $othItem) {
+                $pId = $othItem->product_id;
+                $pName = $othItem->product?->name ?? '';
+                $pSku = $othItem->product?->sku ?? '';
+                $pType = $othItem->product?->product_type ?? null;
 
-            $key = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
-            if (! $key || ! in_array($key, $productKeys, true)) {
-                continue;
+                $key = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
+                if (! $key || ! in_array($key, $productKeys, true)) {
+                    continue;
+                }
+
+                $amt = (float) $othItem->total_amount;
+                $qty = (float) $othItem->quantity;
+
+                $dealerDaily[$dateStr]['products'][$key] += $amt;
+                $dealerDaily[$dateStr]['quantities'][$key] += $qty;
+                $dealerDaily[$dateStr]['total_amount'] += $amt;
             }
-
-            $amt = (float) $oth->total_amount;
-            $qty = (float) $oth->quantity;
-
-            $dealerDaily[$dateStr]['products'][$key] += $amt;
-            $dealerDaily[$dateStr]['quantities'][$key] += $qty;
-            $dealerDaily[$dateStr]['total_amount'] += $amt;
         }
 
         // 8. Populate Supplier Purchases
@@ -528,20 +531,22 @@ class BottleLedgerService
             }
         }
 
-        $priorOthers = BottleOtherEntry::with(['product'])
+        $priorOthers = BottleOtherEntry::with(['product', 'items.product'])
             ->where('company_id', $companyId)
             ->where('entry_date', '<', $beforeDate)
             ->get();
 
         foreach ($priorOthers as $oth) {
-            $pId = $oth->product_id;
-            $pName = $oth->product?->name ?? '';
-            $pSku = $oth->product?->sku ?? '';
-            $pType = $oth->product?->product_type ?? null;
+            foreach ($oth->resolvedItems() as $othItem) {
+                $pId = $othItem->product_id;
+                $pName = $othItem->product?->name ?? '';
+                $pSku = $othItem->product?->sku ?? '';
+                $pType = $othItem->product?->product_type ?? null;
 
-            $key = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
-            if ($key && isset($totals[$key])) {
-                $totals[$key] += (float) $oth->quantity;
+                $key = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
+                if ($key && isset($totals[$key])) {
+                    $totals[$key] += (float) $othItem->quantity;
+                }
             }
         }
 
@@ -634,33 +639,35 @@ class BottleLedgerService
                 }
             }
 
-            $others = BottleOtherEntry::with('product')
+            $others = BottleOtherEntry::with(['product', 'items.product'])
                 ->where('company_id', $companyId)
                 ->whereDate('entry_date', $date)
                 ->get();
 
             foreach ($others as $oth) {
-                $pId = $oth->product_id;
-                $pName = $oth->product?->name ?? '';
-                $pSku = $oth->product?->sku ?? '';
-                $pType = $oth->product?->product_type ?? null;
-                $resolved = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
+                foreach ($oth->resolvedItems() as $othItem) {
+                    $pId = $othItem->product_id;
+                    $pName = $othItem->product?->name ?? '';
+                    $pSku = $othItem->product?->sku ?? '';
+                    $pType = $othItem->product?->product_type ?? null;
+                    $resolved = $this->resolveProductKeyForCompany($pId, $pName, $pSku, $pType, $idToKey, $nameToKey, $skuToKey);
 
-                if ($resolved === $productKey) {
-                    $transactions[] = [
-                        'id' => (int) $oth->id,
-                        'supply_id' => null,
-                        'entry_type' => 'others_entry',
-                        'party_name' => 'Others Entry' . ($oth->notes ? ' (' . $oth->notes . ')' : ''),
-                        'reference_no' => 'OTH-' . $oth->id,
-                        'date' => Carbon::parse($oth->entry_date)->format('d/m/Y'),
-                        'product_key' => $productKey,
-                        'product_name' => $pName ?: $productKey,
-                        'quantity' => (float) $oth->quantity,
-                        'unit_price' => (float) $oth->amount,
-                        'total_amount' => (float) $oth->total_amount,
-                        'notes' => $oth->notes ?? 'Others Bottle Entry',
-                    ];
+                    if ($resolved === $productKey) {
+                        $transactions[] = [
+                            'id' => (int) $oth->id,
+                            'supply_id' => null,
+                            'entry_type' => 'others_entry',
+                            'party_name' => 'Others Entry' . ($oth->notes ? ' (' . $oth->notes . ')' : ''),
+                            'reference_no' => 'OTH-' . $oth->id,
+                            'date' => Carbon::parse($oth->entry_date)->format('d/m/Y'),
+                            'product_key' => $productKey,
+                            'product_name' => $pName ?: $productKey,
+                            'quantity' => (float) $othItem->quantity,
+                            'unit_price' => (float) $othItem->amount,
+                            'total_amount' => (float) $othItem->total_amount,
+                            'notes' => $oth->notes ?? 'Others Bottle Entry',
+                        ];
+                    }
                 }
             }
         } elseif ($source === 'supplier') {
@@ -792,7 +799,7 @@ class BottleLedgerService
         $company = Company::find($companyId);
         $companyName = $company?->name ?? 'DockRent';
 
-        $entries = BottleOtherEntry::with('product')
+        $entries = BottleOtherEntry::with(['product', 'items.product'])
             ->where('company_id', $companyId)
             ->whereBetween('entry_date', [$startDate->toDateString(), $endDate->toDateString()])
             ->orderBy('entry_date', 'asc')
@@ -802,6 +809,7 @@ class BottleLedgerService
         $dateGroups = [];
         $totalCount = 0;
         $grandTotalAmount = 0.0;
+        $flatEntries = [];
 
         foreach ($entries as $entry) {
             $dStr = Carbon::parse($entry->entry_date)->toDateString();
@@ -816,23 +824,14 @@ class BottleLedgerService
                 ];
             }
 
-            $qty = (int) $entry->quantity;
-            $amt = (float) $entry->total_amount;
+            $formattedEntry = $this->formatOtherEntry($entry);
+            $qty = (int) $formattedEntry['quantity'];
+            $amt = (float) $formattedEntry['total_amount'];
 
             $dateGroups[$dStr]['bottle_count'] += $qty;
             $dateGroups[$dStr]['amount'] += $amt;
-            $dateGroups[$dStr]['entries'][] = [
-                'id' => (int) $entry->id,
-                'date' => $dStr,
-                'formatted_date' => Carbon::parse($entry->entry_date)->format('d-m-Y'),
-                'product_id' => (int) $entry->product_id,
-                'product_name' => $entry->product?->name ?? 'Product #'.$entry->product_id,
-                'product_sku' => $entry->product?->sku ?? '',
-                'quantity' => $qty,
-                'amount' => (float) $entry->amount,
-                'total_amount' => $amt,
-                'notes' => $entry->notes ?? '',
-            ];
+            $dateGroups[$dStr]['entries'][] = $formattedEntry;
+            $flatEntries[] = $formattedEntry;
 
             $totalCount += $qty;
             $grandTotalAmount += $amt;
@@ -842,22 +841,6 @@ class BottleLedgerService
             $dg['amount'] = round($dg['amount'], 2);
         }
         unset($dg);
-
-        $flatEntries = [];
-        foreach ($entries as $e) {
-            $flatEntries[] = [
-                'id' => (int) $e->id,
-                'date' => Carbon::parse($e->entry_date)->toDateString(),
-                'formatted_date' => Carbon::parse($e->entry_date)->format('d-m-Y'),
-                'product_id' => (int) $e->product_id,
-                'product_name' => $e->product?->name ?? 'Product #'.$e->product_id,
-                'product_sku' => $e->product?->sku ?? '',
-                'quantity' => (int) $e->quantity,
-                'amount' => (float) $e->amount,
-                'total_amount' => (float) $e->total_amount,
-                'notes' => $e->notes ?? '',
-            ];
-        }
 
         return [
             'company_name' => $companyName,
@@ -873,58 +856,258 @@ class BottleLedgerService
     }
 
     /**
-     * Create a new Bottle Other Entry.
+     * Fetch a single Bottle Other Entry with associated product items.
+     */
+    public function getOtherEntry(int $companyId, int $id): BottleOtherEntry
+    {
+        return BottleOtherEntry::with(['product', 'items.product'])
+            ->where('company_id', $companyId)
+            ->findOrFail($id);
+    }
+
+    /**
+     * Format a BottleOtherEntry (single or multi-product) for API responses.
+     */
+    public function formatOtherEntry(BottleOtherEntry $entry): array
+    {
+        $resolved = $entry->resolvedItems();
+        $itemsPayload = [];
+        $totalQty = 0;
+        $totalAmt = 0.0;
+        $namesSummary = [];
+
+        foreach ($resolved as $item) {
+            $pName = $item->product?->name ?? ('Product #' . $item->product_id);
+            $pSku = $item->product?->sku ?? '';
+            $q = (int) $item->quantity;
+            $a = (float) $item->amount;
+            $t = (float) $item->total_amount;
+
+            $totalQty += $q;
+            $totalAmt += $t;
+            $namesSummary[] = "{$pName} ({$q})";
+
+            $itemsPayload[] = [
+                'id' => $item->id ? (int) $item->id : null,
+                'product_id' => (int) $item->product_id,
+                'product_name' => $pName,
+                'product_sku' => $pSku,
+                'quantity' => $q,
+                'amount' => $a,
+                'total_amount' => round($t, 2),
+            ];
+        }
+
+        $firstItem = $itemsPayload[0] ?? null;
+        $displayProductName = count($itemsPayload) === 1
+            ? $firstItem['product_name']
+            : (count($itemsPayload) > 1
+                ? count($itemsPayload) . ' Products: ' . implode(', ', $namesSummary)
+                : ($entry->product?->name ?? 'Product'));
+
+        return [
+            'id' => (int) $entry->id,
+            'date' => Carbon::parse($entry->entry_date)->toDateString(),
+            'formatted_date' => Carbon::parse($entry->entry_date)->format('d-m-Y'),
+            'product_id' => $firstItem ? (int) $firstItem['product_id'] : (int) ($entry->product_id ?? 0),
+            'product_name' => $displayProductName,
+            'product_sku' => count($itemsPayload) === 1 ? ($firstItem['product_sku'] ?? '') : '',
+            'quantity' => $totalQty > 0 ? $totalQty : (int) $entry->quantity,
+            'amount' => count($itemsPayload) === 1 ? (float) $firstItem['amount'] : (float) $entry->amount,
+            'total_amount' => round($totalAmt > 0 ? $totalAmt : (float) $entry->total_amount, 2),
+            'notes' => $entry->notes ?? '',
+            'item_count' => count($itemsPayload),
+            'items' => $itemsPayload,
+        ];
+    }
+
+    /**
+     * Normalize and validate items payload (supports multi-product items array or legacy single-product fields).
+     */
+    protected function normalizeOtherEntryItems(int $companyId, array $data): array
+    {
+        $rawItems = [];
+        if (! empty($data['items']) && is_array($data['items'])) {
+            $rawItems = $data['items'];
+        } elseif (isset($data['product_id'])) {
+            $rawItems = [[
+                'product_id' => $data['product_id'],
+                'quantity' => $data['quantity'] ?? 1,
+                'amount' => $data['amount'] ?? 0,
+            ]];
+        }
+
+        if (empty($rawItems)) {
+            throw new \InvalidArgumentException('At least one product must be selected.');
+        }
+
+        $seenProductIds = [];
+        $normalized = [];
+
+        foreach ($rawItems as $item) {
+            $pid = (int) $item['product_id'];
+            if (in_array($pid, $seenProductIds, true)) {
+                throw new \InvalidArgumentException('Duplicate product IDs are not allowed in the same entry.');
+            }
+            $seenProductIds[] = $pid;
+
+            $product = Product::where('id', $pid)
+                ->where(function ($q) use ($companyId) {
+                    $q->where('company_id', $companyId)->orWhereNull('company_id');
+                })
+                ->first();
+            if (! $product) {
+                throw new \InvalidArgumentException("Invalid product ID {$pid} for this company.");
+            }
+
+            $qty = (int) $item['quantity'];
+            if ($qty < 1) {
+                throw new \InvalidArgumentException('Quantity must be greater than zero.');
+            }
+
+            $amt = (float) ($item['amount'] ?? 0);
+            if ($amt < 0) {
+                throw new \InvalidArgumentException('Amount cannot be negative.');
+            }
+
+            $normalized[] = [
+                'product_id' => $pid,
+                'quantity' => $qty,
+                'amount' => $amt,
+                'total_amount' => round($qty * $amt, 2),
+            ];
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Create a new Bottle Other Entry (single or multi-product) inside a DB transaction.
      */
     public function createOtherEntry(int $companyId, array $data, ?int $userId): BottleOtherEntry
     {
-        $qty = (int) $data['quantity'];
-        $amt = (float) $data['amount'];
-        $total = round($qty * $amt, 2);
+        $items = $this->normalizeOtherEntryItems($companyId, $data);
 
-        return BottleOtherEntry::create([
-            'company_id' => $companyId,
-            'entry_date' => Carbon::parse($data['entry_date'])->toDateString(),
-            'product_id' => $data['product_id'],
-            'quantity' => $qty,
-            'amount' => $amt,
-            'total_amount' => $total,
-            'notes' => $data['notes'] ?? null,
-            'created_by' => $userId,
-            'updated_by' => $userId,
-        ]);
+        return DB::transaction(function () use ($companyId, $data, $userId, $items) {
+            $totalQty = array_sum(array_column($items, 'quantity'));
+            $grandTotal = round(array_sum(array_column($items, 'total_amount')), 2);
+            $isSingle = count($items) === 1;
+
+            $entry = BottleOtherEntry::create([
+                'company_id' => $companyId,
+                'entry_date' => Carbon::parse($data['entry_date'])->toDateString(),
+                'product_id' => $isSingle ? $items[0]['product_id'] : null,
+                'quantity' => $totalQty,
+                'amount' => $isSingle ? $items[0]['amount'] : 0.0,
+                'total_amount' => $grandTotal,
+                'notes' => $data['notes'] ?? null,
+                'created_by' => $userId,
+                'updated_by' => $userId,
+            ]);
+
+            foreach ($items as $item) {
+                BottleOtherEntryItem::create([
+                    'bottle_other_entry_id' => $entry->id,
+                    'company_id' => $companyId,
+                    'product_id' => $item['product_id'],
+                    'quantity' => $item['quantity'],
+                    'amount' => $item['amount'],
+                    'total_amount' => $item['total_amount'],
+                ]);
+            }
+
+            return $entry->load(['product', 'items.product']);
+        });
     }
 
     /**
-     * Update an existing Bottle Other Entry.
+     * Update an existing Bottle Other Entry and synchronize its product items inside a DB transaction.
      */
     public function updateOtherEntry(int $companyId, int $id, array $data, ?int $userId): BottleOtherEntry
     {
-        $entry = BottleOtherEntry::where('company_id', $companyId)->findOrFail($id);
+        return DB::transaction(function () use ($companyId, $id, $data, $userId) {
+            $entry = BottleOtherEntry::with(['product', 'items.product'])
+                ->where('company_id', $companyId)
+                ->findOrFail($id);
 
-        $qty = isset($data['quantity']) ? (int) $data['quantity'] : $entry->quantity;
-        $amt = isset($data['amount']) ? (float) $data['amount'] : $entry->amount;
-        $total = round($qty * $amt, 2);
+            $hasItemPayload = ! empty($data['items']) || isset($data['product_id']);
+            if ($hasItemPayload) {
+                // If partial legacy fields are passed without product_id, merge with existing
+                if (empty($data['items']) && ! isset($data['product_id']) && $entry->product_id) {
+                    $data['product_id'] = $entry->product_id;
+                }
+                $items = $this->normalizeOtherEntryItems($companyId, $data);
 
-        $entry->update([
-            'entry_date' => isset($data['entry_date']) ? Carbon::parse($data['entry_date'])->toDateString() : $entry->entry_date,
-            'product_id' => $data['product_id'] ?? $entry->product_id,
-            'quantity' => $qty,
-            'amount' => $amt,
-            'total_amount' => $total,
-            'notes' => array_key_exists('notes', $data) ? $data['notes'] : $entry->notes,
-            'updated_by' => $userId,
-        ]);
+                // Soft-delete existing items that are no longer in the updated selection, and update/create current ones
+                $incomingProductIds = array_column($items, 'product_id');
+                $entry->items()->whereNotIn('product_id', $incomingProductIds)->delete();
 
-        return $entry;
+                foreach ($items as $itemData) {
+                    $existingItem = $entry->items()
+                        ->where('product_id', $itemData['product_id'])
+                        ->first();
+
+                    if ($existingItem) {
+                        $existingItem->update([
+                            'quantity' => $itemData['quantity'],
+                            'amount' => $itemData['amount'],
+                            'total_amount' => $itemData['total_amount'],
+                        ]);
+                    } else {
+                        BottleOtherEntryItem::create([
+                            'bottle_other_entry_id' => $entry->id,
+                            'company_id' => $companyId,
+                            'product_id' => $itemData['product_id'],
+                            'quantity' => $itemData['quantity'],
+                            'amount' => $itemData['amount'],
+                            'total_amount' => $itemData['total_amount'],
+                        ]);
+                    }
+                }
+
+                $totalQty = array_sum(array_column($items, 'quantity'));
+                $grandTotal = round(array_sum(array_column($items, 'total_amount')), 2);
+                $isSingle = count($items) === 1;
+
+                $entry->update([
+                    'entry_date' => isset($data['entry_date']) ? Carbon::parse($data['entry_date'])->toDateString() : $entry->entry_date,
+                    'product_id' => $isSingle ? $items[0]['product_id'] : null,
+                    'quantity' => $totalQty,
+                    'amount' => $isSingle ? $items[0]['amount'] : 0.0,
+                    'total_amount' => $grandTotal,
+                    'notes' => array_key_exists('notes', $data) ? $data['notes'] : $entry->notes,
+                    'updated_by' => $userId,
+                ]);
+            } else {
+                // Only entry_date / notes / quantity / amount updated on a legacy single-product entry
+                $qty = isset($data['quantity']) ? (int) $data['quantity'] : $entry->quantity;
+                $amt = isset($data['amount']) ? (float) $data['amount'] : $entry->amount;
+                $total = round($qty * $amt, 2);
+
+                $entry->update([
+                    'entry_date' => isset($data['entry_date']) ? Carbon::parse($data['entry_date'])->toDateString() : $entry->entry_date,
+                    'quantity' => $qty,
+                    'amount' => $amt,
+                    'total_amount' => $total,
+                    'notes' => array_key_exists('notes', $data) ? $data['notes'] : $entry->notes,
+                    'updated_by' => $userId,
+                ]);
+            }
+
+            return $entry->fresh(['product', 'items.product']);
+        });
     }
 
     /**
-     * Soft delete an existing Bottle Other Entry.
+     * Soft delete an existing Bottle Other Entry and its associated product items.
      */
     public function deleteOtherEntry(int $companyId, int $id): bool
     {
-        $entry = BottleOtherEntry::where('company_id', $companyId)->findOrFail($id);
-        return (bool) $entry->delete();
+        return DB::transaction(function () use ($companyId, $id) {
+            $entry = BottleOtherEntry::where('company_id', $companyId)->findOrFail($id);
+            $entry->items()->delete();
+            return (bool) $entry->delete();
+        });
     }
 
     /**
@@ -1117,6 +1300,7 @@ class BottleLedgerService
                     'total_amount' => (float) $entry->total_amount,
                 ];
 
+                $entry->items()->delete();
                 $entry->delete();
 
                 return [

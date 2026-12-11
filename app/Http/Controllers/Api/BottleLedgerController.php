@@ -119,7 +119,22 @@ class BottleLedgerController extends Controller
     }
 
     /**
-     * Record a new Bottle Other Entry.
+     * Get a single Bottle Other Entry with all associated product items.
+     */
+    public function showOtherEntry(Request $request, int $id): JsonResponse
+    {
+        $companyId = $this->resolveCompanyId($request);
+
+        $entry = $this->bottleLedgerService->getOtherEntry($companyId, $id);
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->bottleLedgerService->formatOtherEntry($entry),
+        ]);
+    }
+
+    /**
+     * Record a new Bottle Other Entry (supports single or multiple products).
      */
     public function storeOtherEntry(Request $request): JsonResponse
     {
@@ -127,10 +142,14 @@ class BottleLedgerController extends Controller
 
         $validated = $request->validate([
             'entry_date' => ['required', 'date'],
-            'product_id' => ['required', 'integer', 'exists:products,id'],
-            'quantity' => ['required', 'integer', 'min:1'],
-            'amount' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'items' => ['required_without:product_id', 'array', 'min:1'],
+            'items.*.product_id' => ['required_with:items', 'integer', 'distinct', 'exists:products,id'],
+            'items.*.quantity' => ['required_with:items', 'integer', 'min:1'],
+            'items.*.amount' => ['required_with:items', 'numeric', 'min:0'],
+            'product_id' => ['required_without:items', 'integer', 'exists:products,id'],
+            'quantity' => ['required_without:items', 'integer', 'min:1'],
+            'amount' => ['required_without:items', 'numeric', 'min:0'],
         ]);
 
         $entry = $this->bottleLedgerService->createOtherEntry($companyId, $validated, Auth::id());
@@ -138,12 +157,12 @@ class BottleLedgerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Others bottle entry created successfully.',
-            'data' => $entry->load('product'),
+            'data' => $this->bottleLedgerService->formatOtherEntry($entry),
         ], 201);
     }
 
     /**
-     * Update an existing Bottle Other Entry.
+     * Update an existing Bottle Other Entry (supports single or multiple products).
      */
     public function updateOtherEntry(Request $request, int $id): JsonResponse
     {
@@ -151,10 +170,14 @@ class BottleLedgerController extends Controller
 
         $validated = $request->validate([
             'entry_date' => ['sometimes', 'required', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'items' => ['sometimes', 'required', 'array', 'min:1'],
+            'items.*.product_id' => ['required_with:items', 'integer', 'distinct', 'exists:products,id'],
+            'items.*.quantity' => ['required_with:items', 'integer', 'min:1'],
+            'items.*.amount' => ['required_with:items', 'numeric', 'min:0'],
             'product_id' => ['sometimes', 'required', 'integer', 'exists:products,id'],
             'quantity' => ['sometimes', 'required', 'integer', 'min:1'],
             'amount' => ['sometimes', 'required', 'numeric', 'min:0'],
-            'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
         $entry = $this->bottleLedgerService->updateOtherEntry($companyId, $id, $validated, Auth::id());
@@ -162,7 +185,7 @@ class BottleLedgerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Others bottle entry updated successfully.',
-            'data' => $entry->load('product'),
+            'data' => $this->bottleLedgerService->formatOtherEntry($entry),
         ]);
     }
 

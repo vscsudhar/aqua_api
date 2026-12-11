@@ -279,10 +279,11 @@ Route::prefix('v1')->group(function () {
             // Others Bottle Entry & Others Statement
             Route::get('/products', [BottleLedgerController::class, 'getProducts']);
             Route::get('/others', [BottleLedgerController::class, 'getOthersStatement']);
-            Route::post('/others', [BottleLedgerController::class, 'storeOtherEntry']);
-            Route::put('/others/{id}', [BottleLedgerController::class, 'updateOtherEntry']);
-            Route::delete('/others/{id}', [BottleLedgerController::class, 'destroyOtherEntry']);
             Route::get('/others/pdf', [BottleLedgerController::class, 'exportOthersPdf']);
+            Route::post('/others', [BottleLedgerController::class, 'storeOtherEntry']);
+            Route::get('/others/{id}', [BottleLedgerController::class, 'showOtherEntry'])->where('id', '[0-9]+');
+            Route::put('/others/{id}', [BottleLedgerController::class, 'updateOtherEntry'])->where('id', '[0-9]+');
+            Route::delete('/others/{id}', [BottleLedgerController::class, 'destroyOtherEntry'])->where('id', '[0-9]+');
 
             // Delete bottle purchase entry & synchronize Daily Collection / Other Statement
             Route::get('/transaction/{type}/{id}/delete-breakdown', [BottleLedgerController::class, 'deleteBreakdown']);
