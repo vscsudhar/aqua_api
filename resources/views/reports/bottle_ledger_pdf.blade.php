@@ -209,6 +209,8 @@
 <body>
 @php
     $showDecimalsFlag = !empty($show_decimals);
+    $showSupplierAmountsFlag = !empty($show_supplier_amounts);
+    $supplierColCount = count($meta['product_keys']) * ($showSupplierAmountsFlag ? 2 : 1) + ($showSupplierAmountsFlag ? 3 : 2);
     $fmtAmt = function ($val) use ($showDecimalsFlag): string {
         $v = round((float) $val, 2);
         if (abs($v) < 0.005) {
@@ -256,7 +258,7 @@
                         LEFT SIDE &ndash; DEALER BOTTLE PURCHASE (WITHOUT REFILL)
                     </th>
                     <th rowspan="3" class="col-gap"></th>
-                    <th colspan="{{ $sideColCount }}" class="th-title-supplier">
+                    <th colspan="{{ $supplierColCount }}" class="th-title-supplier">
                         RIGHT SIDE &ndash; SUPPLIER BOTTLE PURCHASE
                     </th>
                 </tr>
@@ -269,9 +271,9 @@
 
                     <th rowspan="2" class="th-col col-date" style="vertical-align: middle;">Date</th>
                     @foreach($meta['product_keys'] as $pk)
-                        <th colspan="2" class="th-col">{{ $pk }}</th>
+                        <th colspan="{{ $showSupplierAmountsFlag ? 2 : 1 }}" class="th-col">{{ $pk }}</th>
                     @endforeach
-                    <th colspan="2" class="th-col col-total">Total</th>
+                    <th colspan="{{ $showSupplierAmountsFlag ? 2 : 1 }}" class="th-col col-total">Total</th>
                 </tr>
                 <tr>
                     @foreach($meta['product_keys'] as $pk)
@@ -283,10 +285,14 @@
 
                     @foreach($meta['product_keys'] as $pk)
                         <th class="th-col" style="font-size: 5pt; padding: 1px;">Qty</th>
-                        <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
+                        @if($showSupplierAmountsFlag)
+                            <th class="th-col" style="font-size: 5pt; padding: 1px;">Amt</th>
+                        @endif
                     @endforeach
                     <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Qty</th>
-                    <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
+                    @if($showSupplierAmountsFlag)
+                        <th class="th-col col-total" style="font-size: 5pt; padding: 1px;">Amt</th>
+                    @endif
                 </tr>
             </thead>
             <tbody>
@@ -305,10 +311,14 @@
                     <td class="col-date">Op</td>
                     @foreach($meta['product_keys'] as $pk)
                         <td>{{ number_format($opening_stock[$pk] ?? 0, 0) }}</td>
-                        <td>-</td>
+                        @if($showSupplierAmountsFlag)
+                            <td>-</td>
+                        @endif
                     @endforeach
                     <td class="col-total">-</td>
-                    <td class="col-total">-</td>
+                    @if($showSupplierAmountsFlag)
+                        <td class="col-total">-</td>
+                    @endif
                 </tr>
 
                 <!-- Daily Rows -->
@@ -333,10 +343,14 @@
                         <td class="col-date">{{ $sr['day'] ?? '' }}</td>
                         @foreach($meta['product_keys'] as $pk)
                             <td>{{ ($sr['quantities'][$pk] ?? 0) > 0 ? number_format($sr['quantities'][$pk], 0) : '-' }}</td>
-                            <td>{{ ($sr['products'][$pk] ?? 0) > 0 ? $fmtAmt($sr['products'][$pk]) : '-' }}</td>
+                            @if($showSupplierAmountsFlag)
+                                <td>{{ ($sr['products'][$pk] ?? 0) > 0 ? $fmtAmt($sr['products'][$pk]) : '-' }}</td>
+                            @endif
                         @endforeach
                         <td class="col-total">{{ ($sr['total_quantity'] ?? 0) > 0 ? number_format($sr['total_quantity'], 0) : '-' }}</td>
-                        <td class="col-total">{{ ($sr['total_amount'] ?? 0) > 0 ? $fmtAmt($sr['total_amount']) : '-' }}</td>
+                        @if($showSupplierAmountsFlag)
+                            <td class="col-total">{{ ($sr['total_amount'] ?? 0) > 0 ? $fmtAmt($sr['total_amount']) : '-' }}</td>
+                        @endif
                     </tr>
                 @endfor
 
@@ -355,10 +369,14 @@
                     <td class="col-date">Total</td>
                     @foreach($meta['product_keys'] as $pk)
                         <td>{{ number_format($supplier_table['monthly_qty_totals'][$pk] ?? 0, 0) }}</td>
-                        <td>{{ $fmtAmt($supplier_table['monthly_totals'][$pk] ?? 0) }}</td>
+                        @if($showSupplierAmountsFlag)
+                            <td>{{ $fmtAmt($supplier_table['monthly_totals'][$pk] ?? 0) }}</td>
+                        @endif
                     @endforeach
                     <td class="col-total">{{ number_format($supplier_table['grand_qty_total'] ?? 0, 0) }}</td>
-                    <td class="col-total">&#8377; {{ $fmtAmt($supplier_table['grand_total']) }}</td>
+                    @if($showSupplierAmountsFlag)
+                        <td class="col-total">&#8377; {{ $fmtAmt($supplier_table['grand_total']) }}</td>
+                    @endif
                 </tr>
             </tbody>
         </table>

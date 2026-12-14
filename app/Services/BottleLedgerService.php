@@ -751,13 +751,20 @@ class BottleLedgerService
     /**
      * Generate PDF view for Bottle Ledger in A4 landscape.
      */
-    public function generatePdf(int $companyId, int $year, int $month, bool $showDecimals = false)
+    public function generatePdf(
+        int $companyId,
+        int $year,
+        int $month,
+        bool $showDecimals = false,
+        bool $showSupplierAmounts = false,
+    )
     {
         $company = Company::find($companyId);
         $data = $this->getMonthlyLedger($companyId, $year, $month);
 
         $data['meta']['company_logo'] = $this->getPdfLogoBase64($company);
         $data['show_decimals'] = $showDecimals;
+        $data['show_supplier_amounts'] = $showSupplierAmounts;
 
         $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $data);
         $pdf->setPaper('a4', 'landscape');

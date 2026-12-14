@@ -80,6 +80,40 @@ class BottleLedgerPdfLayoutTest extends TestCase
         ];
     }
 
+    public function test_generated_bottle_ledger_pdf_hides_supplier_amounts_when_visibility_is_off(): void
+    {
+        $data = $this->buildSampleData(1);
+        $data['show_supplier_amounts'] = false;
+        $html = view('reports.bottle_ledger_pdf', $data)->render();
+
+        $this->assertSame(4, substr_count($html, '>Amt</th>'));
+        $this->assertStringNotContainsString('1,800', $html);
+        $this->assertStringNotContainsString('4,100', $html);
+        $this->assertStringContainsString('1,000', $html);
+
+        $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $data);
+        $pdf->setPaper('a4', 'landscape');
+
+        $this->assertStringStartsWith('%PDF-', $pdf->output());
+    }
+
+    public function test_generated_bottle_ledger_pdf_shows_supplier_amounts_when_visibility_is_on(): void
+    {
+        $data = $this->buildSampleData(1);
+        $data['show_supplier_amounts'] = true;
+        $html = view('reports.bottle_ledger_pdf', $data)->render();
+
+        $this->assertSame(8, substr_count($html, '>Amt</th>'));
+        $this->assertStringContainsString('1,800', $html);
+        $this->assertStringContainsString('4,100', $html);
+        $this->assertStringContainsString('1,000', $html);
+
+        $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $data);
+        $pdf->setPaper('a4', 'landscape');
+
+        $this->assertStringStartsWith('%PDF-', $pdf->output());
+    }
+
     public function test_small_bottle_ledger_keeps_header_and_table_together_on_one_page(): void
     {
         $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $this->buildSampleData(10));

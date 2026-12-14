@@ -78,8 +78,15 @@ class BottleLedgerController extends Controller
         $year = (int) $request->input('year', $now->year);
         $month = (int) $request->input('month', $now->month);
         $showDecimals = $request->boolean('show_decimals', false);
+        $showSupplierAmounts = $request->boolean('show_supplier_amounts', false);
 
-        $pdf = $this->bottleLedgerService->generatePdf($companyId, $year, $month, $showDecimals);
+        $pdf = $this->bottleLedgerService->generatePdf(
+            $companyId,
+            $year,
+            $month,
+            $showDecimals,
+            $showSupplierAmounts,
+        );
         $filename = sprintf('bottle_ledger_%04d_%02d.pdf', $year, $month);
 
         return $pdf->download($filename);
