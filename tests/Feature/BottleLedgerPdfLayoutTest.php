@@ -149,4 +149,84 @@ class BottleLedgerPdfLayoutTest extends TestCase
         $dompdf = $pdf->getDomPDF();
         $this->assertGreaterThan(1, $dompdf->getCanvas()->get_page_count());
     }
+
+    public function test_bottle_ledger_pdf_renders_dealer_and_supplier_qty_values_in_bold(): void
+    {
+        $data = $this->buildSampleData(1);
+        $data['show_supplier_amounts'] = true;
+        $html = view('reports.bottle_ledger_pdf', $data)->render();
+
+        $this->assertStringContainsString('.table-panel td.col-qty {', $html);
+        $this->assertMatchesRegularExpression('/\.stock-table td\.num\s*\{\s*text-align:\s*right;\s*font-weight:\s*bold;/', $html);
+        $this->assertSame(6, substr_count($html, '<td class="col-qty">'));
+        $this->assertStringContainsString('<td class="col-qty">10</td>', $html);
+        $this->assertStringContainsString('<td class="col-qty">20</td>', $html);
+        $this->assertStringContainsString('<td>1,000</td>', $html);
+        $this->assertStringContainsString('<td>1,800</td>', $html);
+
+        $pdf = Pdf::loadView('reports.bottle_ledger_pdf', $data);
+        $pdf->setPaper('a4', 'landscape');
+        $this->assertStringStartsWith('%PDF-', $pdf->output());
+    }
+
+    public function test_others_statement_pdf_renders_qty_values_in_bold(): void
+    {
+        $data = [
+            'company_name' => 'Marina Aqua',
+            'company_logo' => null,
+            'month_name' => 'December 2026',
+            'total_bottle_count' => 45,
+            'grand_total_amount' => 4500,
+            'show_decimals' => false,
+            'statement' => [
+                [
+                    'formatted_date' => '01-12-2026',
+                    'day_name' => 'Tue',
+                    'bottle_count' => 45,
+                    'amount' => 4500,
+                ],
+            ],
+        ];
+
+        $html = view('reports.bottle_others_statement_pdf', $data)->render();
+
+        $this->assertStringContainsString('.col-qty {', $html);
+        $this->assertStringContainsString('<td class="text-right col-qty">45</td>', $html);
+        $this->assertStringContainsString('<td class="text-right">₹4,500</td>', $html);
+
+        $pdf = Pdf::loadView('reports.bottle_others_statement_pdf', $data);
+        $pdf->setPaper('a4', 'portrait');
+        $this->assertStringStartsWith('%PDF-', $pdf->output());
+    }
+
+    public function test_damaged_products_pdf_renders_qty_values_in_bold(): void
+    {
+        $entry = (object) [
+            'damage_no' => 'DMG-2026-001',
+            'damage_date' => '2026-12-16',
+            'product_name' => '20L Can',
+            'variant' => 'Standard',
+            'quantity' => 12,
+            'unit' => 'Can',
+            'reason' => 'Cracked',
+            'remarks' => 'Transit damage',
+        ];
+
+        $data = [
+            'settings' => (object) ['company_name' => 'Marina Aqua'],
+            'filters' => ['start_date' => '2026-12-01', 'end_date' => '2026-12-31'],
+            'generatedAt' => '16-12-2026 16:00',
+            'entries' => [$entry],
+            'totalQuantity' => 12,
+        ];
+
+        $html = view('reports.damaged_products_pdf', $data)->render();
+
+        $this->assertStringContainsString('<td class="text-right" style="font-weight: bold; color: #b91c1c;">12</td>', $html);
+        $this->assertStringContainsString('<tr class="totals-row">', $html);
+
+        $pdf = Pdf::loadView('reports.damaged_products_pdf', $data);
+        $pdf->setPaper('a4', 'portrait');
+        $this->assertStringStartsWith('%PDF-', $pdf->output());
+    }
 }

@@ -108,6 +108,9 @@
             font-weight: bold;
             background-color: #f1f5f9;
         }
+        .table-panel td.col-qty {
+            font-weight: bold;
+        }
         .th-title {
             background-color: #0f3460;
             color: #ffffff;
@@ -176,7 +179,7 @@
         }
         .stock-table td.num {
             text-align: right;
-            font-weight: 600;
+            font-weight: bold;
         }
         .stock-table .stock-title {
             background-color: #334155;
@@ -331,7 +334,7 @@
                         <!-- Dealer Side -->
                         <td class="col-date">{{ $dr['day'] ?? '' }}</td>
                         @foreach($meta['product_keys'] as $pk)
-                            <td>{{ ($dr['quantities'][$pk] ?? 0) > 0 ? number_format($dr['quantities'][$pk], 0) : '-' }}</td>
+                            <td class="col-qty">{{ ($dr['quantities'][$pk] ?? 0) > 0 ? number_format($dr['quantities'][$pk], 0) : '-' }}</td>
                             <td>{{ ($dr['products'][$pk] ?? 0) > 0 ? $fmtAmt($dr['products'][$pk]) : '-' }}</td>
                         @endforeach
                         <td class="col-total">{{ ($dr['total_quantity'] ?? 0) > 0 ? number_format($dr['total_quantity'], 0) : '-' }}</td>
@@ -342,7 +345,7 @@
                         <!-- Supplier Side -->
                         <td class="col-date">{{ $sr['day'] ?? '' }}</td>
                         @foreach($meta['product_keys'] as $pk)
-                            <td>{{ ($sr['quantities'][$pk] ?? 0) > 0 ? number_format($sr['quantities'][$pk], 0) : '-' }}</td>
+                            <td class="col-qty">{{ ($sr['quantities'][$pk] ?? 0) > 0 ? number_format($sr['quantities'][$pk], 0) : '-' }}</td>
                             @if($showSupplierAmountsFlag)
                                 <td>{{ ($sr['products'][$pk] ?? 0) > 0 ? $fmtAmt($sr['products'][$pk]) : '-' }}</td>
                             @endif

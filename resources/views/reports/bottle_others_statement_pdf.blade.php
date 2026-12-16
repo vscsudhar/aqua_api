@@ -89,6 +89,9 @@
         .text-left {
             text-align: left;
         }
+        .col-qty {
+            font-weight: bold;
+        }
         .row-even {
             background-color: #ffffff;
         }
@@ -199,7 +202,7 @@
                 <tr class="{{ $index % 2 === 0 ? 'row-even' : 'row-odd' }}">
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td class="text-center">{{ $row['formatted_date'] }} ({{ $row['day_name'] }})</td>
-                    <td class="text-right">{{ number_format($row['bottle_count']) }}</td>
+                    <td class="text-right col-qty">{{ number_format($row['bottle_count']) }}</td>
                     <td class="text-right">₹{{ $fmtAmt($row['amount']) }}</td>
                 </tr>
             @empty
