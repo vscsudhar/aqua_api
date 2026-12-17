@@ -6,10 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Dealer\DealerRequest;
 use App\Http\Resources\DealerResource;
 use App\Models\Company;
+use App\Models\CompanySetting;
 use App\Models\Dealer;
 use App\Models\DealerLedgerEntry;
+use App\Models\DealerPayment;
+use App\Models\DealerSupply;
+use App\Models\Product;
+use App\Services\DealerLedgerReportService;
+use App\Services\DealerStatementExcelService;
 use App\Traits\ApiResponseTrait;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -229,7 +236,7 @@ class DealerController extends Controller
         }
 
         $statementData['company_logo'] = $logoPath;
-        $statementData['generated_at'] = \Carbon\Carbon::now('Asia/Kolkata')->format('d-m-Y h:i A');
+        $statementData['generated_at'] = Carbon::now('Asia/Kolkata')->format('d-m-Y h:i A');
 
         $viewType = strtolower(trim((string) $request->query('view_type', 'monthly')));
         $isDetailsView = $viewType === 'details';
@@ -246,11 +253,39 @@ class DealerController extends Controller
 
         $startStr = str_replace('-', '', $statementData['period']['start_date'] ?? '');
         $endStr = str_replace('-', '', $statementData['period']['end_date'] ?? '');
-        $code = preg_replace('/[^A-Za-z0-9_-]/', '_', $dealer->code ?: ('DEALER_' . $dealer->id));
+        $code = preg_replace('/[^A-Za-z0-9_-]/', '_', $dealer->code ?: ('DEALER_'.$dealer->id));
         $prefix = $isDetailsView ? 'Dealer_Transaction_Details' : 'Dealer_Monthly_Statement';
         $fileName = "{$prefix}_{$code}_{$startStr}_{$endStr}.pdf";
 
         return $pdf->download($fileName);
+    }
+
+    /**
+     * Export Excel (.xlsx) workbook for Dealer Account Statement.
+     */
+    public function statementExcel(int $id, Request $request, DealerStatementExcelService $excelService)
+    {
+        $dealer = Dealer::find($id);
+
+        if (! $dealer) {
+            return $this->errorResponse('Dealer not found.', 404);
+        }
+
+        try {
+            $statementData = $this->buildStatementData($dealer, $request);
+        } catch (\InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        }
+
+        $viewType = strtolower(trim((string) $request->query('view_type', 'monthly')));
+        $isDetailsView = $viewType === 'details';
+        $startStr = str_replace('-', '', $statementData['period']['start_date'] ?? '');
+        $endStr = str_replace('-', '', $statementData['period']['end_date'] ?? '');
+        $code = preg_replace('/[^A-Za-z0-9_-]/', '_', $dealer->code ?: ('DEALER_'.$dealer->id));
+        $prefix = $isDetailsView ? 'Dealer_Transaction_Details' : 'Dealer_Monthly_Statement';
+        $fileName = "{$prefix}_{$code}_{$startStr}_{$endStr}.xlsx";
+
+        return $excelService->streamWorkbook($statementData, $viewType, $fileName);
     }
 
     /**
@@ -259,15 +294,15 @@ class DealerController extends Controller
     private function buildStatementData(Dealer $dealer, Request $request): array
     {
         $id = $dealer->id;
-        $now = \Carbon\Carbon::now('Asia/Kolkata');
+        $now = Carbon::now('Asia/Kolkata');
 
         if ($request->filled('start_date') || $request->filled('end_date')) {
             $rawStart = $request->query('start_date');
             $rawEnd = $request->query('end_date');
 
-            $cEnd = $rawEnd ? \Carbon\Carbon::parse($rawEnd, 'Asia/Kolkata') : $now->copy();
+            $cEnd = $rawEnd ? Carbon::parse($rawEnd, 'Asia/Kolkata') : $now->copy();
             $cStart = $rawStart
-                ? \Carbon\Carbon::parse($rawStart, 'Asia/Kolkata')
+                ? Carbon::parse($rawStart, 'Asia/Kolkata')
                 : $cEnd->copy()->startOfMonth();
 
             if ($cStart->gt($cEnd)) {
@@ -281,8 +316,8 @@ class DealerController extends Controller
         } elseif ($request->filled('month') && $request->filled('year')) {
             $selYear = (int) $request->query('year');
             $selMonth = (int) $request->query('month');
-            $startDate = \Carbon\Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->startOfMonth()->toDateString();
-            $endDate = \Carbon\Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->endOfMonth()->toDateString();
+            $startDate = Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->startOfMonth()->toDateString();
+            $endDate = Carbon::createFromDate($selYear, $selMonth, 1, 'Asia/Kolkata')->endOfMonth()->toDateString();
         } else {
             $selYear = (int) $now->year;
             $selMonth = (int) $now->month;
@@ -351,7 +386,7 @@ class DealerController extends Controller
                 'entry_date' => $entry->entry_date ? $entry->entry_date->toDateString() : null,
                 'reference_no' => $entry->reference_no ?? 'TRX-'.$entry->id,
                 'entry_type' => $entry->entry_type,
-                'type_label' => match($entry->entry_type) {
+                'type_label' => match ($entry->entry_type) {
                     'supply' => 'Supply Invoice',
                     'payment' => 'Payment Received',
                     'adjustment' => 'Adjustment',
@@ -370,7 +405,7 @@ class DealerController extends Controller
         $creditBalance = $closingBalance < 0 ? abs($closingBalance) : 0.0;
 
         // Breakdown: Refill, Bottle, Others, P1, and P2
-        $suppliesQuery = \App\Models\DealerSupply::with('items.product')
+        $suppliesQuery = DealerSupply::with('items.product')
             ->where('dealer_id', $id)
             ->where('status', 'delivered');
         if ($startDate) {
@@ -381,7 +416,7 @@ class DealerController extends Controller
         }
         $supplies = $suppliesQuery->get();
 
-        $reportService = app(\App\Services\DealerLedgerReportService::class);
+        $reportService = app(DealerLedgerReportService::class);
 
         $refillCount = 0;
         $refillAmount = 0.0;
@@ -391,7 +426,7 @@ class DealerController extends Controller
         $p2RefillAmount = 0.0;
 
         foreach ($supplies as $sup) {
-            $sDate = \Carbon\Carbon::parse($sup->supply_date);
+            $sDate = Carbon::parse($sup->supply_date);
             $day = (int) $sDate->day;
             foreach ($sup->items as $item) {
                 $p = $item->product;
@@ -420,7 +455,7 @@ class DealerController extends Controller
         }
 
         // Payments breakdown (P1 and P2 include filling/refill payments only, strictly excluding bottle amounts)
-        $paymentsQuery = \App\Models\DealerPayment::with(['supply.items.product', 'details'])
+        $paymentsQuery = DealerPayment::with(['supply.items.product', 'details'])
             ->where('dealer_id', $id)
             ->where('status', '!=', 'cancelled');
         if ($startDate) {
@@ -436,7 +471,7 @@ class DealerController extends Controller
         $p2Payments = 0.0;
         foreach ($dealerPayments as $pay) {
             $amt = (float) $pay->amount;
-            $payDay = (int) \Carbon\Carbon::parse($pay->payment_date)->day;
+            $payDay = (int) Carbon::parse($pay->payment_date)->day;
             $fillingAmt = $reportService->getFillingPaymentAmount($pay);
 
             if (isset($pay->include_in_ledger_amount) && ! $pay->include_in_ledger_amount) {
@@ -453,7 +488,7 @@ class DealerController extends Controller
         // --- Monthly Statement Ledger Matrix (Date, Filling, Products, Cash, UPI) ---
         // 1. Resolve eligible product catalog columns (excluding invoice-only, excluding refill)
         $companyId = $dealer->company_id;
-        $catalogProducts = \App\Models\Product::where('company_id', $companyId)
+        $catalogProducts = Product::where('company_id', $companyId)
             ->where(function ($q) {
                 $q->whereNull('for_invoice')->orWhere('for_invoice', false);
             })
@@ -481,7 +516,7 @@ class DealerController extends Controller
         $dailyData = [];
 
         foreach ($supplies as $sup) {
-            $dateKey = \Carbon\Carbon::parse($sup->supply_date)->toDateString();
+            $dateKey = Carbon::parse($sup->supply_date)->toDateString();
             if (! isset($dailyData[$dateKey])) {
                 $dailyData[$dateKey] = [
                     'date_raw' => $dateKey,
@@ -525,7 +560,7 @@ class DealerController extends Controller
         }
 
         foreach ($dealerPayments as $pay) {
-            $dateKey = \Carbon\Carbon::parse($pay->payment_date)->toDateString();
+            $dateKey = Carbon::parse($pay->payment_date)->toDateString();
             if (! isset($dailyData[$dateKey])) {
                 $dailyData[$dateKey] = [
                     'date_raw' => $dateKey,
@@ -588,7 +623,7 @@ class DealerController extends Controller
                 continue;
             }
 
-            $cDate = \Carbon\Carbon::parse($dateKey);
+            $cDate = Carbon::parse($dateKey);
             $formattedDate = $cDate->format('d/m/Y');
 
             $totalFilling += $filling;
@@ -617,9 +652,9 @@ class DealerController extends Controller
             'upi' => round($totalUpi, 2),
         ];
 
-        $companySetting = \App\Models\CompanySetting::when($companyId, function ($q) use ($companyId) {
+        $companySetting = CompanySetting::when($companyId, function ($q) use ($companyId) {
             $q->where('company_id', $companyId);
-        })->first() ?? \App\Models\CompanySetting::first();
+        })->first() ?? CompanySetting::first();
         $companyModel = $companyId ? Company::find($companyId) : null;
 
         return [

@@ -12,16 +12,19 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DealerController;
 use App\Http\Controllers\Api\DealerLedgerReportController;
 use App\Http\Controllers\Api\DealerPriceController;
+use App\Http\Controllers\Api\ExpenseController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\PublicSalesController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\SuperAdminController;
 use App\Http\Controllers\Api\SupplierController;
 use App\Http\Controllers\Api\TaxRateController;
 use App\Http\Controllers\Api\UnitController;
+use App\Http\Middleware\EnsureCompanyPlanActiveMiddleware;
 use App\Http\Middleware\SuperAdminMiddleware;
 use Illuminate\Support\Facades\Route;
 
@@ -120,10 +123,10 @@ Route::prefix('v1')->group(function () {
         ->middleware('signed');
 
     // Signed HTML print routes for Public Sales statements (HMAC-signed + expiring)
-    Route::get('/public-sales/parties/{partyId}/statement/html', [\App\Http\Controllers\Api\PublicSalesController::class, 'showMonthlyStatementHtml'])
+    Route::get('/public-sales/parties/{partyId}/statement/html', [PublicSalesController::class, 'showMonthlyStatementHtml'])
         ->name('public-sales.statement.html')
         ->middleware('signed');
-    Route::get('/public-sales/parties/{partyId}/daily-statement/html', [\App\Http\Controllers\Api\PublicSalesController::class, 'showDailyStatementHtml'])
+    Route::get('/public-sales/parties/{partyId}/daily-statement/html', [PublicSalesController::class, 'showDailyStatementHtml'])
         ->name('public-sales.daily-statement.html')
         ->middleware('signed');
 
@@ -135,12 +138,10 @@ Route::prefix('v1')->group(function () {
         ]);
     });
 
-
-
     // ==========================================
     // Authenticated Tenant Business Routes
     // ==========================================
-    Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureCompanyPlanActiveMiddleware::class])->group(function () {
+    Route::middleware(['auth:sanctum', EnsureCompanyPlanActiveMiddleware::class])->group(function () {
         Route::prefix('auth')->group(function () {
             Route::get('/me', [AuthController::class, 'me']);
             Route::post('/logout', [AuthController::class, 'logout']);
@@ -225,6 +226,7 @@ Route::prefix('v1')->group(function () {
         Route::get('dealers/{id}/ledger', [DealerController::class, 'ledger']);
         Route::get('dealers/{id}/statement', [DealerController::class, 'statement']);
         Route::get('dealers/{id}/statement/pdf', [DealerController::class, 'statementPdf']);
+        Route::get('dealers/{id}/statement/excel', [DealerController::class, 'statementExcel']);
         Route::get('dealers/{id}/prices', [DealerPriceController::class, 'index']);
         Route::post('dealers/{id}/prices', [DealerPriceController::class, 'store']);
         Route::delete('dealers/{id}/prices/{priceId}', [DealerPriceController::class, 'destroy']);
@@ -293,66 +295,66 @@ Route::prefix('v1')->group(function () {
         // Public Sales Module (Direct Parties / Customers)
         Route::prefix('public-sales')->group(function () {
             // Party Management
-            Route::get('/parties', [\App\Http\Controllers\Api\PublicSalesController::class, 'partiesIndex']);
-            Route::post('/parties', [\App\Http\Controllers\Api\PublicSalesController::class, 'partiesStore']);
-            Route::put('/parties/{id}', [\App\Http\Controllers\Api\PublicSalesController::class, 'partiesUpdate']);
-            Route::delete('/parties/{id}', [\App\Http\Controllers\Api\PublicSalesController::class, 'partiesDestroy']);
+            Route::get('/parties', [PublicSalesController::class, 'partiesIndex']);
+            Route::post('/parties', [PublicSalesController::class, 'partiesStore']);
+            Route::put('/parties/{id}', [PublicSalesController::class, 'partiesUpdate']);
+            Route::delete('/parties/{id}', [PublicSalesController::class, 'partiesDestroy']);
 
             // Product Catalog Integration (Without for Invoice + Refills)
-            Route::get('/products', [\App\Http\Controllers\Api\PublicSalesController::class, 'productsIndex']);
+            Route::get('/products', [PublicSalesController::class, 'productsIndex']);
 
             // Sales Entries CRUD
-            Route::get('/', [\App\Http\Controllers\Api\PublicSalesController::class, 'salesIndex']);
-            Route::post('/', [\App\Http\Controllers\Api\PublicSalesController::class, 'salesStore']);
-            Route::get('/{id}', [\App\Http\Controllers\Api\PublicSalesController::class, 'salesShow'])->where('id', '[0-9]+');
-            Route::put('/{id}', [\App\Http\Controllers\Api\PublicSalesController::class, 'salesUpdate'])->where('id', '[0-9]+');
-            Route::delete('/{id}', [\App\Http\Controllers\Api\PublicSalesController::class, 'salesDestroy'])->where('id', '[0-9]+');
+            Route::get('/', [PublicSalesController::class, 'salesIndex']);
+            Route::post('/', [PublicSalesController::class, 'salesStore']);
+            Route::get('/{id}', [PublicSalesController::class, 'salesShow'])->where('id', '[0-9]+');
+            Route::put('/{id}', [PublicSalesController::class, 'salesUpdate'])->where('id', '[0-9]+');
+            Route::delete('/{id}', [PublicSalesController::class, 'salesDestroy'])->where('id', '[0-9]+');
 
             // Statements & Details
-            Route::get('/parties/{partyId}/statement', [\App\Http\Controllers\Api\PublicSalesController::class, 'monthlyStatement']);
-            Route::get('/parties/{partyId}/daily-details', [\App\Http\Controllers\Api\PublicSalesController::class, 'dailyDetails']);
-            Route::get('/parties/{partyId}/statement/print-url', [\App\Http\Controllers\Api\PublicSalesController::class, 'monthlyStatementPrintUrl']);
-            Route::get('/parties/{partyId}/daily-statement/print-url', [\App\Http\Controllers\Api\PublicSalesController::class, 'dailyStatementPrintUrl']);
-            Route::get('/parties/{partyId}/statement/pdf', [\App\Http\Controllers\Api\PublicSalesController::class, 'exportMonthlyStatementPdf']);
-            Route::get('/parties/{partyId}/daily-statement/pdf', [\App\Http\Controllers\Api\PublicSalesController::class, 'exportDailyStatementPdf']);
+            Route::get('/parties/{partyId}/statement', [PublicSalesController::class, 'monthlyStatement']);
+            Route::get('/parties/{partyId}/daily-details', [PublicSalesController::class, 'dailyDetails']);
+            Route::get('/parties/{partyId}/statement/print-url', [PublicSalesController::class, 'monthlyStatementPrintUrl']);
+            Route::get('/parties/{partyId}/daily-statement/print-url', [PublicSalesController::class, 'dailyStatementPrintUrl']);
+            Route::get('/parties/{partyId}/statement/pdf', [PublicSalesController::class, 'exportMonthlyStatementPdf']);
+            Route::get('/parties/{partyId}/daily-statement/pdf', [PublicSalesController::class, 'exportDailyStatementPdf']);
         });
 
         // Expense Management Module
         Route::prefix('expense-categories')->group(function () {
-            Route::get('/', [\App\Http\Controllers\Api\ExpenseController::class, 'categoriesIndex']);
-            Route::post('/', [\App\Http\Controllers\Api\ExpenseController::class, 'categoriesStore']);
-            Route::put('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'categoriesUpdate'])->where('id', '[0-9]+');
-            Route::delete('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'categoriesDestroy'])->where('id', '[0-9]+');
+            Route::get('/', [ExpenseController::class, 'categoriesIndex']);
+            Route::post('/', [ExpenseController::class, 'categoriesStore']);
+            Route::put('/{id}', [ExpenseController::class, 'categoriesUpdate'])->where('id', '[0-9]+');
+            Route::delete('/{id}', [ExpenseController::class, 'categoriesDestroy'])->where('id', '[0-9]+');
         });
 
         Route::prefix('expenses')->group(function () {
-            Route::get('/summary', [\App\Http\Controllers\Api\ExpenseController::class, 'summary']);
-            Route::get('/report', [\App\Http\Controllers\Api\ExpenseController::class, 'report']);
-            Route::post('/bulk-delete', [\App\Http\Controllers\Api\ExpenseController::class, 'bulkDestroy']);
-            Route::get('/', [\App\Http\Controllers\Api\ExpenseController::class, 'index']);
-            Route::post('/', [\App\Http\Controllers\Api\ExpenseController::class, 'store']);
-            Route::get('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'show'])->where('id', '[0-9]+');
-            Route::put('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'update'])->where('id', '[0-9]+');
-            Route::post('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'update'])->where('id', '[0-9]+');
-            Route::delete('/{id}', [\App\Http\Controllers\Api\ExpenseController::class, 'destroy'])->where('id', '[0-9]+');
-            Route::get('/{id}/attachment', [\App\Http\Controllers\Api\ExpenseController::class, 'downloadAttachment'])->where('id', '[0-9]+');
+            Route::get('/summary', [ExpenseController::class, 'summary']);
+            Route::get('/report', [ExpenseController::class, 'report']);
+            Route::post('/bulk-delete', [ExpenseController::class, 'bulkDestroy']);
+            Route::get('/', [ExpenseController::class, 'index']);
+            Route::post('/', [ExpenseController::class, 'store']);
+            Route::get('/{id}', [ExpenseController::class, 'show'])->where('id', '[0-9]+');
+            Route::put('/{id}', [ExpenseController::class, 'update'])->where('id', '[0-9]+');
+            Route::post('/{id}', [ExpenseController::class, 'update'])->where('id', '[0-9]+');
+            Route::delete('/{id}', [ExpenseController::class, 'destroy'])->where('id', '[0-9]+');
+            Route::get('/{id}/attachment', [ExpenseController::class, 'downloadAttachment'])->where('id', '[0-9]+');
         });
         // use Illuminate\Support\Facades\Route;
 
-Route::get('/backup-check', function () {
-    $output = [];
-    $exitCode = 0;
+        Route::get('/backup-check', function () {
+            $output = [];
+            $exitCode = 0;
 
-    exec('command -v mysqldump 2>/dev/null', $output, $exitCode);
+            exec('command -v mysqldump 2>/dev/null', $output, $exitCode);
 
-    return response()->json([
-        'php_version' => PHP_VERSION,
-        'pdo_mysql' => extension_loaded('pdo_mysql'),
-        'mysqldump_available' => $exitCode === 0,
-        'mysqldump_path' => $output[0] ?? null,
-        'database_connection' => true,
-    ]);
-});
+            return response()->json([
+                'php_version' => PHP_VERSION,
+                'pdo_mysql' => extension_loaded('pdo_mysql'),
+                'mysqldump_available' => $exitCode === 0,
+                'mysqldump_path' => $output[0] ?? null,
+                'database_connection' => true,
+            ]);
+        });
     });
 });
 
